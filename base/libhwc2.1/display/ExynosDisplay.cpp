@@ -3322,11 +3322,17 @@ int32_t ExynosDisplay::setDisplayBrightness(float brightness) {
     }
 #endif
 
+    // A failed write leaves the stream in a failed state, and every later
+    // seek and write on it is silently ignored. Start from a clean state so
+    // that one failure (for example while the panel is powered down) does not
+    // freeze the brightness for the rest of the session.
+    mBrightnessOfs.clear();
     mBrightnessOfs.seekp(std::ios_base::beg);
     mBrightnessOfs << std::to_string(scaledBrightness);
     mBrightnessOfs.flush();
     if (mBrightnessOfs.fail()) {
-        DISPLAY_LOGE("brightness write failed");
+        DISPLAY_LOGE("brightness write failed: %s (value %u)", strerror(errno),
+                     scaledBrightness);
     }
 
     return HWC2_ERROR_NONE;
