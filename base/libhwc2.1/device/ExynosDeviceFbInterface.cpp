@@ -21,6 +21,28 @@
 
 extern update_time_info updateTimeInfo;
 
+/*
+ * Kernel layout of the fbdev EXYNOS_DISP_RESTRICTIONS argument (e.g. exynos9820
+ * dpu20 dpp.h). The common dpp_ch_restriction gained port/dpuf_id for the DRM
+ * restrictions property; fbdev kernels don't have them, so the ioctl size
+ * (encoded in the command) would not match and the kernel rejects the call.
+ */
+struct dpp_ch_restriction_fb {
+    int id;
+    unsigned long attr;
+    struct dpp_restriction restriction;
+    u32 reserved[4];
+};
+
+struct dpp_restrictions_info_fb {
+    u32 ver;
+    struct dpp_ch_restriction_fb dpp_ch[MAX_DPP_CNT];
+    int dpp_cnt;
+    u32 reserved[4];
+};
+
+#define EXYNOS_DISP_RESTRICTIONS_FB _IOW('F', 261, struct dpp_restrictions_info_fb)
+
 void ExynosDeviceFbInterface::hwcEventHandlerThread() {
     /** uevent init **/
     char uevent_desc[4096] = {0};
@@ -108,20 +130,30 @@ void ExynosDeviceFbInterface::init(void *deviceData, size_t &deviceDataSize) {
 }
 
 int32_t ExynosDeviceFbInterface::getRestrictions(struct dpp_restrictions_info_v2 *&restrictions, uint32_t otfMPPSize) {
-    struct dpp_restrictions_info dpuInfo = {};
+    struct dpp_restrictions_info_fb dpuInfo = {};
     struct dpp_restrictions_info_v2 *dpuInfoV2 = &mDPUInfo.dpuInfo;
     int32_t ret = 0;
 
     if (otfMPPSize <= MAX_DPP_CNT) {
-        ret = ioctl(mDisplayFd, EXYNOS_DISP_RESTRICTIONS, &dpuInfo);
+        ret = ioctl(mDisplayFd, EXYNOS_DISP_RESTRICTIONS_FB, &dpuInfo);
         if (ret < 0) {
             ALOGI("EXYNOS_DISP_RESTRICTIONS ioctl failed: ret = %d, %s", ret, strerror(errno));
             return ret;
         }
+        if (dpuInfo.dpp_cnt < 0 || dpuInfo.dpp_cnt > MAX_DPP_CNT) {
+            ALOGE("EXYNOS_DISP_RESTRICTIONS: invalid dpp_cnt %d", dpuInfo.dpp_cnt);
+            return -EINVAL;
+        }
         dpuInfoV2->ver = dpuInfo.ver;
         dpuInfoV2->dpp_cnt = dpuInfo.dpp_cnt;
-        for (uint32_t i = 0; i < dpuInfo.dpp_cnt; i++)
-            dpuInfoV2->dpp_ch[i] = dpuInfo.dpp_ch[i];
+        for (int i = 0; i < dpuInfo.dpp_cnt; i++) {
+            dpuInfoV2->dpp_ch[i].id = dpuInfo.dpp_ch[i].id;
+            /* no TDM info on fbdev: keep -1 so initTDMInfo() is skipped */
+            dpuInfoV2->dpp_ch[i].port = -1;
+            dpuInfoV2->dpp_ch[i].dpuf_id = -1;
+            dpuInfoV2->dpp_ch[i].attr = dpuInfo.dpp_ch[i].attr;
+            dpuInfoV2->dpp_ch[i].restriction = dpuInfo.dpp_ch[i].restriction;
+        }
     } else {
         ret = ioctl(mDisplayFd, EXYNOS_DISP_RESTRICTIONS_V2, dpuInfoV2);
         if (ret < 0) {
