@@ -1489,6 +1489,9 @@ int32_t ExynosDevice::presentDisplay(ExynosDisplay *display,
                                      int32_t *outPresentFence) {
     ATRACE_CALL();
     Mutex::Autolock lock(mMutex);
+    if (outPresentFence == nullptr)
+        return HWC2_ERROR_BAD_PARAMETER;
+    *outPresentFence = -1;
 
     if (display == NULL || display == nullptr) {
         ALOGE("%s: There is no display", __func__);

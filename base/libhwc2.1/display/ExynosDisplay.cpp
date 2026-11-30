@@ -1903,7 +1903,7 @@ int ExynosDisplay::deliverWinConfigData(DevicePresentInfo &presentInfo) {
     if (canSkipConfig && (checkConfigChanged(mDpuData, mLastDpuData) == false)) {
         DISPLAY_LOGD(eDebugWinConfig, "Winconfig : same");
 #ifndef DISABLE_FENCE
-        if (mLastPresentFence > 0) {
+        if (mLastPresentFence >= 0) {
             mDpuData.present_fence =
                 mFenceTracer.checkFenceDebug(mDisplayInfo.displayIdentifier, FENCE_TYPE_PRESENT, FENCE_IP_DPP,
                                              mFenceTracer.hwc_dup(mLastPresentFence, mDisplayInfo.displayIdentifier,
@@ -2718,9 +2718,11 @@ int32_t ExynosDisplay::forceSkipPresentDisplay(int32_t *outPresentFence) {
 int32_t ExynosDisplay::handlePresentError(String8 &errString,
                                           int32_t *outPresentFence) {
     printDebugInfos(errString);
+    // A returned present fence has already been detached from mDpuData.
+    *outPresentFence = mFenceTracer.fence_close(*outPresentFence,
+            mDisplayInfo.displayIdentifier, FENCE_TYPE_PRESENT, FENCE_IP_DPP);
     closeFences();
     clearDisplay();
-    *outPresentFence = -1;
     mLastPresentFence = -1;
 
     mLastDpuData.reset();
@@ -2868,7 +2870,7 @@ int32_t ExynosDisplay::presentDisplay(DevicePresentInfo &presentInfo,
 
     if ((ret = deliverWinConfigData(presentInfo)) != NO_ERROR) {
         HWC_LOGE(mDisplayInfo.displayIdentifier, "%s:: fail to deliver win_config (%d)", __func__, ret);
-        if (mDpuData.present_fence > 0)
+        if (mDpuData.present_fence >= 0)
             mFenceTracer.fence_close(mDpuData.present_fence, mDisplayInfo.displayIdentifier,
                                      FENCE_TYPE_PRESENT, FENCE_IP_DPP,
                                      "display::presentDisplay: mDpuData.present_fence in error case");
@@ -2897,6 +2899,7 @@ int32_t ExynosDisplay::presentDisplay(DevicePresentInfo &presentInfo,
 #endif
         mFenceTracer.setFenceInfo(mDpuData.present_fence, mDisplayInfo.displayIdentifier,
                                   FENCE_TYPE_PRESENT, FENCE_IP_LAYER, FENCE_TO);
+        mDpuData.present_fence = -1;
     } else
         *outPresentFence = -1;
 
@@ -4930,7 +4933,7 @@ void ExynosDisplay::closeFences() {
                                                                     mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_FB,
                                                                     "display::closeFences: client comp acq_fence");
 
-    if (mDpuData.present_fence > 0)
+    if (mDpuData.present_fence >= 0)
         mFenceTracer.fence_close(mDpuData.present_fence, mDisplayInfo.displayIdentifier,
                                  FENCE_TYPE_PRESENT, FENCE_IP_DPP,
                                  "display::closeFences: dpu present_fence");

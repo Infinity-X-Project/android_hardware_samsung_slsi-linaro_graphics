@@ -352,6 +352,7 @@ int32_t ExynosVirtualDisplay::presentDisplay(
     int32_t ret = HWC2_ERROR_NONE;
 
     if (mIsSkipFrame) {
+        *outPresentFence = -1;
         handleAcquireFence();
         initPerFrameData();
         return ret;
@@ -359,7 +360,8 @@ int32_t ExynosVirtualDisplay::presentDisplay(
 
     ret = ExynosDisplay::presentDisplay(presentInfo, outPresentFence);
 
-    if (!mUseDpu && *outPresentFence == -1 && mOutputBufferAcquireFenceFd >= 0) {
+    if (ret == HWC2_ERROR_NONE && !mUseDpu && *outPresentFence == -1 &&
+        mOutputBufferAcquireFenceFd >= 0) {
         *outPresentFence = mOutputBufferAcquireFenceFd;
         mOutputBufferAcquireFenceFd = -1;
     }
