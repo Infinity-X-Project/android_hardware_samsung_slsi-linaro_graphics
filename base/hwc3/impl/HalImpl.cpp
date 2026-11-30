@@ -559,9 +559,9 @@ int32_t HalImpl::presentDisplay(int64_t display, ndk::ScopedFileDescriptor& fenc
     RET_IF_ERR(getHalDisplay(display, halDisplay));
 
     int32_t hwcFence = -1;
-    const auto err = mDevice->presentDisplay(halDisplay, &hwcFence);
+    const auto presentError = mDevice->presentDisplay(halDisplay, &hwcFence);
     ndk::ScopedFileDescriptor presentFence(hwcFence);
-    RET_IF_ERR(err);
+    RET_IF_ERR(presentError);
 
     uint32_t count = 0;
     RET_IF_ERR(halDisplay->getReleaseFences(&count, nullptr, nullptr));
