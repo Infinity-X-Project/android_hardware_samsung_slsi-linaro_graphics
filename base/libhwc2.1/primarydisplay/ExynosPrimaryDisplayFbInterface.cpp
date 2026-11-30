@@ -53,6 +53,12 @@ void ExynosPrimaryDisplayFbInterface::init(const DisplayIdentifier &display,
 }
 
 int32_t ExynosPrimaryDisplayFbInterface::setPowerMode(int32_t mode) {
+    if (mode != HWC_POWER_MODE_OFF && mode != HWC_POWER_MODE_NORMAL &&
+        mode != HWC_POWER_MODE_DOZE && mode != HWC_POWER_MODE_DOZE_SUSPEND)
+        return HWC2_ERROR_BAD_PARAMETER;
+
+    const bool doze = mode == HWC_POWER_MODE_DOZE ||
+                      mode == HWC_POWER_MODE_DOZE_SUSPEND;
     int fb_blank = -1;
     if (mode == HWC_POWER_MODE_DOZE ||
         mode == HWC_POWER_MODE_DOZE_SUSPEND) {
@@ -76,7 +82,8 @@ int32_t ExynosPrimaryDisplayFbInterface::setPowerMode(int32_t mode) {
         }
     }
 
-    if ((ret = ioctl(mDisplayFd, S3CFB_POWER_MODE, &mode)) < 0) {
+    // DPU20 uses FBIOBLANK for OFF/NORMAL; this ioctl is doze-only.
+    if (doze && (ret = ioctl(mDisplayFd, S3CFB_POWER_MODE, &mode)) < 0) {
         ALOGE("Need to check S3CFB power mode ioctl : %d, ret: %d",
               errno, ret);
         return HWC2_ERROR_BAD_PARAMETER;
