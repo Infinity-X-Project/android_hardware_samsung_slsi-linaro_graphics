@@ -15,6 +15,7 @@
  */
 
 #include <log/log.h>
+#include <fcntl.h>
 #include "ExynosHWCHelper.h"
 #include "ExynosHWCDebug.h"
 #include "ExynosFenceTracer.h"
@@ -353,8 +354,8 @@ int ExynosFenceTracer::hwc_dup(int fd, const DisplayIdentifier &display,
                                hwc_fdebug_fence_type type, hwc_fdebug_ip_type ip, bool pendingAllowed) {
     int dup_fd = -1;
 
-    if (fd >= 3)
-        dup_fd = dup(fd);
+    if (fd >= 0)
+        dup_fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
     else if (fd == -1) {
         HDEBUGLOGD(eDebugFence, "%s : Fd is -1", __func__);
     } else {

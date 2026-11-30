@@ -2576,6 +2576,16 @@ int32_t ExynosDisplay::getReleaseFences(
     Mutex::Autolock lock(mDisplayMutex);
     uint32_t deviceLayerNum = 0;
     if (outLayers != NULL && outFences != NULL) {
+        // Check capacity before transferring any descriptor ownership.
+        uint32_t required = 0;
+        for (const auto &layer : mLayers) {
+            if (layer->mReleaseFence >= 0)
+                ++required;
+        }
+        if (*outNumElements < required) {
+            *outNumElements = required;
+            return HWC2_ERROR_BAD_PARAMETER;
+        }
         // second pass call
         for (size_t i = 0; i < mLayers.size(); i++) {
             if (mLayers[i]->mReleaseFence >= 0) {
