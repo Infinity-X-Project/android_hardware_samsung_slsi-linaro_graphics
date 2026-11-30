@@ -288,10 +288,12 @@ int32_t ExynosLayer::setLayerBuffer(buffer_handle_t buffer, int32_t acquireFence
                                                      mFenceTracer.hwc_dup(mAcquireFence, mDisplayInfo.displayIdentifier,
                                                                           FENCE_TYPE_SRC_DUP_ACQUIRE, FENCE_IP_LAYER, true));
 
-    if (mReleaseFence >= 0)
+    if (mReleaseFence >= 0) {
         HWC_LOGE(mDisplayInfo.displayIdentifier, "Layer's release fence is not initialized");
-
-    mReleaseFence = -1;
+        mReleaseFence = mFenceTracer.fence_close(mReleaseFence, mDisplayInfo.displayIdentifier,
+                                                FENCE_TYPE_SRC_RELEASE, FENCE_IP_LAYER,
+                                                "layer::setLayerBuffer: uncollected release fence");
+    }
 #ifdef DISABLE_FENCE
     if (mAcquireFence >= 0)
         mFenceTracer.fence_close(mAcquireFence);
