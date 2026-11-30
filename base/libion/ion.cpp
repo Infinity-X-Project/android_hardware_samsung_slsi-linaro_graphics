@@ -408,7 +408,12 @@ int DmabufExporter::sync(int ion_fd, int fd, int direction, int sync) {
     direction &= (ION_SYNC_READ | ION_SYNC_WRITE);
     data.flags = sync | direction;
 
-    if (systemInterface.Ioctl(fd, DMA_BUF_IOCTL_SYNC, &data) < 0) {
+    int ret;
+    do {
+        ret = systemInterface.Ioctl(fd, DMA_BUF_IOCTL_SYNC, &data);
+    } while (ret < 0 && errno == EINTR);
+
+    if (ret < 0) {
         ALOGE("%s(%d, %llu) failed: %m", __func__, fd, data.flags);
         return -1;
     }
