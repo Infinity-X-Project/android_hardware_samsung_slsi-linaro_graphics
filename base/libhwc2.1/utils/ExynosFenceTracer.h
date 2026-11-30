@@ -21,6 +21,7 @@
 #include "ExynosHWCTypes.h"
 #include <vector>
 #include <unordered_map>
+#include <mutex>
 #include <utils/Singleton.h>
 
 #define MAX_FENCE_NAME 64
@@ -129,7 +130,11 @@ class ExynosFenceTracer : public Singleton<ExynosFenceTracer> {
                       hwc_fdebug_fence_type type, hwc_fdebug_ip_type ip,
                       uint32_t direction, bool pendingAllowed = false);
     struct tm *getLocalTime(struct timeval tv) {
-        return (struct tm *)localtime((time_t *)&tv.tv_sec);
+        thread_local struct tm result;
+        result = {};
+        const time_t seconds = tv.tv_sec;
+        localtime_r(&seconds, &result);
+        return &result;
     };
     void printLastFenceInfo(uint32_t fd);
     void dumpFenceInfo(int32_t __unused depth);
@@ -155,6 +160,9 @@ class ExynosFenceTracer : public Singleton<ExynosFenceTracer> {
         else
             return fence;
     }
+
+  private:
+    std::recursive_mutex mFenceMutex;
 
     // Variable for fence tracer
     std::unordered_map<int32_t, hwc_fence_info> mFenceInfo;
