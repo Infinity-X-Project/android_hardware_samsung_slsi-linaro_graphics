@@ -374,6 +374,9 @@ bool ExynosFenceTracer::fence_valid(int fence) {
     if (fence == -1) {
         HDEBUGLOGD(eDebugFence, "%s : fence is -1", __func__);
         return false;
+    } else if (fence < 0) {
+        ALOGW("%s : invalid fence (fd:%d)", __func__, fence);
+        return false;
     } else if (fence < 3) {
         ALOGW("%s : fence (fd:%d) is less than 3", __func__, fence);
         hwc_print_stack();
