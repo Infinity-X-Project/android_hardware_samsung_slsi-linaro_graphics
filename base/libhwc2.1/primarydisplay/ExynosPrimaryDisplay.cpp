@@ -203,13 +203,25 @@ int32_t ExynosPrimaryDisplay::setPowerMode(int32_t mode,
     case HWC2_POWER_MODE_OFF:
         if (mUseDynamicRecomp && mDynamicRecompTimer)
             mDynamicRecompTimer->stop();
-        setPowerOff();
+        {
+            const int32_t ret = setPowerOff();
+            if (ret != HWC2_ERROR_NONE) {
+                if (mUseDynamicRecomp && mDynamicRecompTimer &&
+                    mPowerModeState == HWC2_POWER_MODE_ON)
+                    mDynamicRecompTimer->start();
+                return ret;
+            }
+        }
         setGeometryChanged(GEOMETRY_DISPLAY_POWER_OFF, geometryFlag);
         break;
     case HWC2_POWER_MODE_ON:
+        {
+            const int32_t ret = setPowerOn();
+            if (ret != HWC2_ERROR_NONE)
+                return ret;
+        }
         if (mUseDynamicRecomp && mDynamicRecompTimer)
             mDynamicRecompTimer->start();
-        setPowerOn();
         setGeometryChanged(GEOMETRY_DISPLAY_POWER_ON, geometryFlag);
         break;
     default:
@@ -225,7 +237,9 @@ int32_t ExynosPrimaryDisplay::setPowerOn() {
     if ((mDisplayInterface->mType != INTERFACE_TYPE_DRM) ||
         (mPowerModeState == HWC2_POWER_MODE_OFF) ||
         (mPowerModeState == HWC2_POWER_MODE_DOZE_SUSPEND)) {
-        mDisplayInterface->setPowerMode(HWC2_POWER_MODE_ON);
+        const int32_t ret = mDisplayInterface->setPowerMode(HWC2_POWER_MODE_ON);
+        if (ret != HWC2_ERROR_NONE)
+            return ret;
     }
 
     hwc2_power_mode_t prevModeState = mPowerModeState;
@@ -300,9 +314,11 @@ int32_t ExynosPrimaryDisplay::setPowerOff() {
     if (mPowerModeState != HWC2_POWER_MODE_ON)
         ExynosDisplay::setActiveConfigInternal(mActiveConfig);
 
-    mPowerModeState = HWC2_POWER_MODE_OFF;
+    const int32_t ret = mDisplayInterface->setPowerMode(HWC2_POWER_MODE_OFF);
+    if (ret != HWC2_ERROR_NONE)
+        return ret;
 
-    mDisplayInterface->setPowerMode(HWC2_POWER_MODE_OFF);
+    mPowerModeState = HWC2_POWER_MODE_OFF;
 
     if ((mRenderingState >= RENDERING_STATE_VALIDATED) &&
         (mRenderingState < RENDERING_STATE_PRESENTED))
