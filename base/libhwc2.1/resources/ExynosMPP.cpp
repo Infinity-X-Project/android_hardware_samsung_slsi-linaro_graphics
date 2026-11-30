@@ -1523,7 +1523,8 @@ int32_t ExynosMPP::doPostProcessingInternal() {
         return -EINVAL;
     }
 
-    setupDst(&mDstImgs[mCurrentDstBuf]);
+    if ((ret = setupDst(&mDstImgs[mCurrentDstBuf])) != NO_ERROR)
+        return ret;
 
     int usingFenceCnt = 1;
     bool acrylicReturn = true;
@@ -1534,6 +1535,8 @@ int32_t ExynosMPP::doPostProcessingInternal() {
     else
         usingFenceCnt = 1;  // Get and Use only dst fence
     int *outFences = new int[usingFenceCnt];
+    for (int i = 0; i < usingFenceCnt; ++i)
+        outFences[i] = -1;
     int dstBufIdx = usingFenceCnt - 1;
 #else
     usingFenceCnt = 0;  // Get and Use no fences
@@ -1571,10 +1574,11 @@ int32_t ExynosMPP::doPostProcessingInternal() {
         return -EPERM;
     }
 
-    // set fence informations from acryl
-    mFenceTracer.setFenceInfo(outFences[dstBufIdx],
-                              mAssignedDisplayInfo.displayIdentifier,
-                              FENCE_TYPE_DST_ACQUIRE, mFenceTracer.getM2MIPFenceType(mPhysicalType), FENCE_FROM);
+    // The no-fence build passes a null output array.
+    if (usingFenceCnt > 0)
+        mFenceTracer.setFenceInfo(outFences[dstBufIdx],
+                                  mAssignedDisplayInfo.displayIdentifier,
+                                  FENCE_TYPE_DST_ACQUIRE, mFenceTracer.getM2MIPFenceType(mPhysicalType), FENCE_FROM);
 
     if (usingFenceCnt > 1) {
         for (size_t i = 0; i < sourceNum; i++) {
@@ -2906,7 +2910,7 @@ void ExynosMPP::dumpBufInfo(String8 &str) {
 }
 
 void ExynosMPP::closeFences() {
-    for (uint32_t i = 0; i < mAssignedSources.size(); i++) {
+    for (uint32_t i = 0; i < mAssignedSources.size() && i < NUM_MPP_SRC_BUFS; i++) {
         mSrcImgs[i].acrylicAcquireFenceFd =
             mFenceTracer.fence_close(mSrcImgs[i].acrylicAcquireFenceFd,
                                      mAssignedDisplayInfo.displayIdentifier,
@@ -2918,6 +2922,9 @@ void ExynosMPP::closeFences() {
                                      FENCE_TYPE_SRC_RELEASE, FENCE_IP_G2D,
                                      "mpp::closeFences: src acrylicReleaseFence");
     }
+
+    if (mCurrentDstBuf < 0 || mCurrentDstBuf >= NUM_MPP_DST_BUFS(mLogicalType))
+        return;
 
     mDstImgs[mCurrentDstBuf].acrylicAcquireFenceFd =
         mFenceTracer.fence_close(mDstImgs[mCurrentDstBuf].acrylicAcquireFenceFd,
