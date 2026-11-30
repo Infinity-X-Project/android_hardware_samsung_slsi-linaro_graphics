@@ -86,6 +86,14 @@ int32_t ExynosPrimaryDisplayFbInterface::setPowerMode(int32_t mode) {
     if (doze && (ret = ioctl(mDisplayFd, S3CFB_POWER_MODE, &mode)) < 0) {
         ALOGE("Need to check S3CFB power mode ioctl : %d, ret: %d",
               errno, ret);
+        // A normal-to-doze transition first blanks the panel. Restore the
+        // previous normal state if the doze request fails.
+        if (fb_blank == FB_BLANK_POWERDOWN && mCurPowerMode == HWC_POWER_MODE_NORMAL) {
+            if (ioctl(mDisplayFd, FBIOBLANK, FB_BLANK_UNBLANK) < 0) {
+                ALOGE("Failed to restore normal display after doze failure: %d", errno);
+                // Force the next doze attempt to repeat the blank operation.
+            }
+        }
         return HWC2_ERROR_BAD_PARAMETER;
     }
     mCurPowerMode = mode;

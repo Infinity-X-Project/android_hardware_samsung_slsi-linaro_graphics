@@ -3765,8 +3765,9 @@ int32_t ExynosDisplay::setPowerMode(int32_t /*hwc2_power_mode_t*/ mode,
         ALOGV("HWC2: Clear display (power off)");
     }
 
-    /* TODO: Call display interface */
-    mDisplayInterface->setPowerMode(mode);
+    const int32_t ret = mDisplayInterface->setPowerMode(mode);
+    if (ret != HWC2_ERROR_NONE)
+        return ret;
 
     ALOGD("%s:: mode(%d))", __func__, mode);
 
