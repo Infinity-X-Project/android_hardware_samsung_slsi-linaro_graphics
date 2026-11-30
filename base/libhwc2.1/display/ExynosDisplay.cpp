@@ -440,6 +440,7 @@ void ExynosDisplay::initCompositionInfo(ExynosCompositionInfo &compositionInfo) 
  */
 int32_t ExynosDisplay::destroyLayer(hwc2_layer_t outLayer,
                                     uint64_t &geometryFlag) {
+    Mutex::Autolock displayLock(mDisplayMutex);
     Mutex::Autolock lock(mDRMutex);
     ExynosLayer *layer = (ExynosLayer *)outLayer;
     if (layer == NULL)
@@ -449,6 +450,7 @@ int32_t ExynosDisplay::destroyLayer(hwc2_layer_t outLayer,
         auto it = std::find(mIgnoreLayers.begin(), mIgnoreLayers.end(), layer);
         if (it == mIgnoreLayers.end()) {
             ALOGE("%s:: There is no layer", __func__);
+            return HWC2_ERROR_BAD_LAYER;
         } else {
             mIgnoreLayers.erase(it);
         }
@@ -2211,6 +2213,7 @@ int32_t ExynosDisplay::acceptDisplayChanges() {
 
 int32_t ExynosDisplay::createLayer(hwc2_layer_t *outLayer,
                                    uint64_t &geometryFlag) {
+    Mutex::Autolock displayLock(mDisplayMutex);
     Mutex::Autolock lock(mDRMutex);
     if (mPlugState == false) {
         DISPLAY_LOGI("%s : skip createLayer. Display is already disconnected", __func__);
