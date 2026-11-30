@@ -749,8 +749,13 @@ int32_t HalImpl::setLayerBuffer(int64_t display, int64_t layer, buffer_handle_t 
 
     int32_t hwcFd;
     a2h::translate(acquireFence, hwcFd);
+    ndk::ScopedFileDescriptor pendingFence(hwcFd);
 
-    return mDevice->setLayerBuffer(halDisplay, hwcLayer, buffer, hwcFd);
+    // The device/layer rejects invalid layers or buffers before taking the fence.
+    const auto err = mDevice->setLayerBuffer(halDisplay, hwcLayer, buffer, hwcFd);
+    if (err == HWC2_ERROR_NONE)
+        *pendingFence.getR() = -1;
+    return err;
 }
 
 int32_t HalImpl::setLayerColor(int64_t display, int64_t layer, Color color) {
