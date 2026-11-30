@@ -322,6 +322,10 @@ TEST_F(IonAPI, TraceNoLegacy)
 
     int handle;
 
+    EXPECT_EQ(-1, DmaHeapExporter.import_handle(1, 1, nullptr));
+    EXPECT_EQ(EINVAL, errno);
+    EXPECT_EQ(-1, DmaHeapExporter.import_handle(1, -1, &handle));
+    EXPECT_EQ(EINVAL, errno);
     EXPECT_EQ(0, DmaHeapExporter.import_handle(1, 1, &handle));
     EXPECT_EQ(1, handle);
     EXPECT_EQ(0, DmaHeapExporter.free_handle(1, handle));

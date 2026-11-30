@@ -319,7 +319,10 @@ int DmabufExporter::import_handle(int ion_fd, int fd, int* handle) {
         .fd = fd,
     };
 
-    assert(handle == NULL);
+    if (handle == nullptr || fd < 0) {
+        errno = EINVAL;
+        return -1;
+    }
 
     if (version != ION_LEGACY_VERSION) {
         if (trace_buffer(fd))
