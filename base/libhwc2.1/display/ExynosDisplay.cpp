@@ -2012,6 +2012,7 @@ int ExynosDisplay::deliverWinConfigData(DevicePresentInfo &presentInfo) {
  */
 int ExynosDisplay::setReleaseFences() {
     int release_fd = -1;
+    int ret = NO_ERROR;
     auto validRange = [&](const ExynosCompositionInfo &info, bool allowEmpty) {
         if (!info.mHasCompositionLayer)
             return true;
@@ -2023,6 +2024,10 @@ int ExynosDisplay::setReleaseFences() {
     if (!validRange(mClientCompositionInfo, false) ||
         !validRange(mExynosCompositionInfo, !mUseDpu))
         return -EINVAL;
+
+    // Old uncollected layer fences belong to the previous frame.
+    for (auto layer : mLayers)
+        layer->closeReleaseFence();
 
     /*
      * Close release fence for client target buffer
@@ -2111,13 +2116,16 @@ int ExynosDisplay::setReleaseFences() {
 #else
             if (config.rel_fence >= 0) {
                 release_fd = config.rel_fence;
+                config.rel_fence = -1;
                 mFenceTracer.changeFenceInfoState(release_fd, mDisplayInfo.displayIdentifier,
                                                   FENCE_TYPE_DST_RELEASE, FENCE_IP_DPP, FENCE_FROM, true);
-                mLayers[i]->mM2mMPP->setDstReleaseFence(release_fd, mDisplayInfo);
+                if ((ret = mLayers[i]->mM2mMPP->setDstReleaseFence(release_fd, mDisplayInfo)) != NO_ERROR)
+                    return ret;
             } else {
                 DISPLAY_LOGE("config.rel_fence is not valid(%d), layer:%zu, win_index:%d",
                              config.rel_fence, i, mLayers[i]->mWindowIndex);
-                mLayers[i]->mM2mMPP->setDstReleaseFence(-1, mDisplayInfo);
+                if ((ret = mLayers[i]->mM2mMPP->setDstReleaseFence(-1, mDisplayInfo)) != NO_ERROR)
+                    return ret;
             }
 #endif
         } else {
@@ -2126,6 +2134,7 @@ int ExynosDisplay::setReleaseFences() {
 #else
             if (config.rel_fence >= 0) {
                 release_fd = mFenceTracer.checkFenceDebug(mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_RELEASE, FENCE_IP_DPP, config.rel_fence);
+                config.rel_fence = -1;
                 if (release_fd >= 0)
                     mLayers[i]->mReleaseFence = release_fd;
                 else {
@@ -2189,9 +2198,13 @@ int ExynosDisplay::setReleaseFences() {
             if (config->rel_fence >= 0) {
                 mFenceTracer.changeFenceInfoState(config->rel_fence,
                                                   mDisplayInfo.displayIdentifier, FENCE_TYPE_DST_RELEASE, FENCE_IP_DPP, FENCE_FROM, true);
-                mExynosCompositionInfo.mM2mMPP->setDstReleaseFence(config->rel_fence, mDisplayInfo);
+                release_fd = config->rel_fence;
+                config->rel_fence = -1;
+                if ((ret = mExynosCompositionInfo.mM2mMPP->setDstReleaseFence(release_fd, mDisplayInfo)) != NO_ERROR)
+                    return ret;
             } else {
-                mExynosCompositionInfo.mM2mMPP->setDstReleaseFence(-1, mDisplayInfo);
+                if ((ret = mExynosCompositionInfo.mM2mMPP->setDstReleaseFence(-1, mDisplayInfo)) != NO_ERROR)
+                    return ret;
             }
 #endif
         }
@@ -4928,12 +4941,7 @@ void ExynosDisplay::closeFences() {
         mDpuData.configs[i].rel_fence = -1;
     }
     for (size_t i = 0; i < mLayers.size(); i++) {
-        if (mLayers[i]->mReleaseFence > 0) {
-            mFenceTracer.fence_close(mLayers[i]->mReleaseFence, mDisplayInfo.displayIdentifier,
-                                     FENCE_TYPE_SRC_RELEASE, FENCE_IP_LAYER,
-                                     "display::closeFences: layer rel_fence");
-            mLayers[i]->mReleaseFence = -1;
-        }
+        mLayers[i]->closeReleaseFence();
         if ((mLayers[i]->mExynosCompositionType == HWC2_COMPOSITION_DEVICE) &&
             (mLayers[i]->mM2mMPP != NULL)) {
             mLayers[i]->mM2mMPP->closeFences();
@@ -4942,9 +4950,9 @@ void ExynosDisplay::closeFences() {
     if (mExynosCompositionInfo.mHasCompositionLayer) {
         if (mExynosCompositionInfo.mM2mMPP == NULL) {
             DISPLAY_LOGE("There is exynos composition, but m2mMPP is NULL");
-            return;
+        } else {
+            mExynosCompositionInfo.mM2mMPP->closeFences();
         }
-        mExynosCompositionInfo.mM2mMPP->closeFences();
     }
 
     for (size_t i = 0; i < mLayers.size(); i++) {

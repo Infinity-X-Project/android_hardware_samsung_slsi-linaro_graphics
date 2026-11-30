@@ -1790,17 +1790,19 @@ int32_t ExynosMPP::doPostProcessing(struct exynos_image &src, struct exynos_imag
  * mSrcImgs[].mppImg.releaseFenceFd
  */
 int32_t ExynosMPP::getSrcReleaseFence(uint32_t srcIndex) {
-    if (srcIndex >= NUM_MPP_SRC_BUFS)
+    if (srcIndex >= NUM_MPP_SRC_BUFS || srcIndex >= mAssignedSources.size())
         return -EINVAL;
 
-    return mSrcImgs[srcIndex].acrylicReleaseFenceFd;
-
-    return -EINVAL;
+    const int fence = mSrcImgs[srcIndex].acrylicReleaseFenceFd;
+    mSrcImgs[srcIndex].acrylicReleaseFenceFd = -1;
+    return fence;
 }
 
 int32_t ExynosMPP::resetSrcReleaseFence() {
-    for (uint32_t i = 0; i < mAssignedSources.size(); i++) {
-        mSrcImgs[i].acrylicReleaseFenceFd = -1;
+    for (uint32_t i = 0; i < mAssignedSources.size() && i < NUM_MPP_SRC_BUFS; i++) {
+        mSrcImgs[i].acrylicReleaseFenceFd = mFenceTracer.fence_close(
+            mSrcImgs[i].acrylicReleaseFenceFd, mAssignedDisplayInfo.displayIdentifier,
+            FENCE_TYPE_SRC_RELEASE, FENCE_IP_G2D);
     }
     return NO_ERROR;
 }

@@ -418,7 +418,7 @@ int ExynosVirtualDisplay::deliverWinConfigData(DevicePresentInfo &presentInfo) {
         ret = ExynosDisplay::deliverWinConfigData(presentInfo);
     }
 
-    return 0;
+    return ret;
 }
 
 int ExynosVirtualDisplay::setReleaseFences() {
@@ -427,16 +427,21 @@ int ExynosVirtualDisplay::setReleaseFences() {
     int ret = 0;
 
     if (!mUseDpu && mClientCompositionInfo.mHasCompositionLayer) {
-        int fence;
-        uint32_t framebufferTargetIndex;
-        framebufferTargetIndex = mExynosCompositionInfo.mM2mMPP->getAssignedSourceNum() - 1;
-        fence = mExynosCompositionInfo.mM2mMPP->getSrcReleaseFence(framebufferTargetIndex);
-        if (fence > 0)
+        auto *mpp = mExynosCompositionInfo.mM2mMPP;
+        if (!mpp || mpp->getAssignedSourceNum() == 0 ||
+            mpp->getAssignedSourceNum() > NUM_MPP_SRC_BUFS)
+            return -EINVAL;
+        const int fence = mpp->getSrcReleaseFence(mpp->getAssignedSourceNum() - 1);
+        if (fence < -1)
+            return fence;
+        if (fence >= 0)
             mFenceTracer.fence_close(fence, mDisplayInfo.displayIdentifier,
                                      FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_FB);
     }
 
     ret = ExynosDisplay::setReleaseFences();
+    if (ret != NO_ERROR)
+        return ret;
 
     if (!mUseDpu) {
         mOutputBufferAcquireFenceFd =

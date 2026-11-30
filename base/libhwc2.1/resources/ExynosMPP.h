@@ -609,7 +609,7 @@ class ExynosMPP {
     int32_t freeOutBuf(exynos_mpp_img_info dst);
     int32_t doPostProcessing(struct exynos_image &src, struct exynos_image &dst);
     int32_t doPostProcessing(uint32_t totalImags, uint32_t imageIndex, struct exynos_image &src, struct exynos_image &dst);
-    int32_t getSrcReleaseFence(uint32_t srcIndex);
+    int32_t getSrcReleaseFence(uint32_t srcIndex); // transfers ownership
     int32_t resetSrcReleaseFence();
     int32_t getDstImageInfo(exynos_image *img);
     int32_t setDstReleaseFence(int releaseFence, DisplayInfo &display);
