@@ -184,7 +184,7 @@ ExynosPrimaryDisplay::~ExynosPrimaryDisplay() {
 
 int32_t ExynosPrimaryDisplay::setPowerMode(int32_t mode,
                                            uint64_t &geometryFlag) {
-    if (mode == static_cast<int32_t>(mPowerModeState)) {
+    if (mode == static_cast<int32_t>(mPowerModeState) && !mPowerTransitionFailed) {
         ALOGI("Skip power mode transition due to the same power state.");
         return HWC2_ERROR_NONE;
     }
@@ -197,14 +197,17 @@ int32_t ExynosPrimaryDisplay::setPowerMode(int32_t mode,
 
     switch (mode) {
     case HWC2_POWER_MODE_DOZE_SUSPEND:
-        return setPowerDoze(true);
-    case HWC2_POWER_MODE_DOZE:
-        return setPowerDoze(false);
+    case HWC2_POWER_MODE_DOZE: {
+        const int32_t ret = setPowerDoze(mode == HWC2_POWER_MODE_DOZE_SUSPEND);
+        mPowerTransitionFailed = ret != HWC2_ERROR_NONE;
+        return ret;
+    }
     case HWC2_POWER_MODE_OFF:
         if (mUseDynamicRecomp && mDynamicRecompTimer)
             mDynamicRecompTimer->stop();
         {
             const int32_t ret = setPowerOff();
+            mPowerTransitionFailed = ret != HWC2_ERROR_NONE;
             if (ret != HWC2_ERROR_NONE) {
                 if (mUseDynamicRecomp && mDynamicRecompTimer &&
                     mPowerModeState == HWC2_POWER_MODE_ON)
@@ -217,6 +220,7 @@ int32_t ExynosPrimaryDisplay::setPowerMode(int32_t mode,
     case HWC2_POWER_MODE_ON:
         {
             const int32_t ret = setPowerOn();
+            mPowerTransitionFailed = ret != HWC2_ERROR_NONE;
             if (ret != HWC2_ERROR_NONE)
                 return ret;
         }
@@ -234,7 +238,8 @@ int32_t ExynosPrimaryDisplay::setPowerMode(int32_t mode,
 int32_t ExynosPrimaryDisplay::setPowerOn() {
     ATRACE_CALL();
 
-    if ((mDisplayInterface->mType != INTERFACE_TYPE_DRM) ||
+    if (mPowerTransitionFailed ||
+        (mDisplayInterface->mType != INTERFACE_TYPE_DRM) ||
         (mPowerModeState == HWC2_POWER_MODE_OFF) ||
         (mPowerModeState == HWC2_POWER_MODE_DOZE_SUSPEND)) {
         const int32_t ret = mDisplayInterface->setPowerMode(HWC2_POWER_MODE_ON);

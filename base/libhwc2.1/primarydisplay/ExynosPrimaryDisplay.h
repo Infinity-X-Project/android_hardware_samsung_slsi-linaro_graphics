@@ -49,6 +49,8 @@ class ExynosPrimaryDisplay : public ExynosDisplay {
          * Returns HWC2_ERROR_NONE or the following error:
          *   HWC2_ERROR_UNSUPPORTED when DOZE mode not support
          */
+    bool mPowerTransitionFailed = false;
+
     virtual int32_t setPowerMode(int32_t /*hwc2_power_mode_t*/ mode,
                                  uint64_t &geometryFlag) override;
     virtual bool getHDRException(ExynosLayer *__unused layer,
