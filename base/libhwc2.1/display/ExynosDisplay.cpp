@@ -177,6 +177,10 @@ void ExynosCompositionInfo::initializeInfos() {
 bool ExynosCompositionInfo::setTargetBuffer(
     buffer_handle_t handle, int32_t acquireFence,
     android_dataspace dataspace) {
+    // Replacing an unconsumed target must not leak its old acquire fence.
+    if (mAcquireFence >= 0 && mAcquireFence != acquireFence)
+        mAcquireFence = mFenceTracer.fence_close(mAcquireFence, mDisplayIdentifier,
+                                                FENCE_TYPE_DST_ACQUIRE, FENCE_IP_ALL);
     mTargetBuffer = handle;
     if (mType == COMPOSITION_CLIENT) {
         mAcquireFence = mFenceTracer.checkFenceDebug(mDisplayIdentifier,
@@ -5122,8 +5126,11 @@ int32_t ExynosDisplay::setReadbackBuffer(buffer_handle_t buffer, int32_t release
         DISPLAY_LOGE("previous readback out fence is not delivered to framework");
     }
 
-    if (buffer == nullptr)
+    if (buffer == nullptr) {
+        mFenceTracer.fence_close(releaseFence, mDisplayInfo.displayIdentifier,
+                                 FENCE_TYPE_READBACK_RELEASE, FENCE_IP_FB);
         return HWC2_ERROR_BAD_PARAMETER;
+    }
 
     if (mDisplayControl.readbackSupport) {
         mDpuData.enable_readback = true;
