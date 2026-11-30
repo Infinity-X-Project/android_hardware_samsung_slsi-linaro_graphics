@@ -438,12 +438,12 @@ void printBufLength(buffer_handle_t handle, uint32_t planerNum, size_t *length,
 }
 
 int hwcFdClose(int fd) {
-    if (fd >= 3)
+    if (fd >= 0)
         close(fd);
     else if (fd == -1) {
         HDEBUGLOGD(eDebugFence, "%s : Fd is -1", __func__);
     } else {
-        ALOGW("%s : Fd:%d is less than 3", __func__, fd);
+        ALOGW("%s : invalid fd:%d", __func__, fd);
         hwc_print_stack();
     }
     return -1;
