@@ -133,6 +133,10 @@ int DmabufExporter::alloc_legacy(int ion_fd, size_t len, unsigned int heap_mask,
     return fd_data.fd;
 }
 
+static unsigned int ion_heap_bit(unsigned int id) {
+    return id < sizeof(unsigned int) * 8 ? (1U << id) : 0;
+}
+
 int DmabufExporter::query_heap_id(int ion_fd, unsigned int legacy_heap_mask) {
     unsigned int i, legacy_heap_id;
     struct ion_heap_query query;
@@ -154,10 +158,13 @@ int DmabufExporter::query_heap_id(int ion_fd, unsigned int legacy_heap_mask) {
         query.cnt = ION_NUM_HEAP_IDS;
 
     for (legacy_heap_id = 0; legacy_heap_id < ION_NUM_HEAP_NAMES; legacy_heap_id++) {
-        if ((1 << legacy_heap_id) & legacy_heap_mask) {
-            for (i = 0; i < ION_NUM_HEAP_IDS; i++) {
-                if (!strcmp(data[i].name, ion_heap_name[legacy_heap_id].name))
-                    return 1 << data[i].heap_id;
+        if ((ion_heap_bit(legacy_heap_id) & legacy_heap_mask) &&
+            ion_heap_name[legacy_heap_id].namelen) {
+            for (i = 0; i < query.cnt; i++) {
+                if (ion_heap_bit(data[i].heap_id) &&
+                    !strncmp(data[i].name, ion_heap_name[legacy_heap_id].name,
+                             sizeof(data[i].name)))
+                    return ion_heap_bit(data[i].heap_id);
             }
         }
     }
@@ -454,8 +461,11 @@ unsigned int DmabufExporter::heap_mask(const char *heap_name) {
             query.cnt = ION_NUM_HEAP_IDS;
 
         for (i = 0; i < query.cnt; i++) {
-            if (!strncmp(data[i].name, heap_name, strlen(heap_name)))
-                return 1 << data[i].heap_id;
+            const size_t name_len = strlen(heap_name);
+            if (name_len && name_len < sizeof(data[i].name) &&
+                ion_heap_bit(data[i].heap_id) &&
+                !strncmp(data[i].name, heap_name, name_len))
+                return ion_heap_bit(data[i].heap_id);
         }
         return 0;
     }
