@@ -558,19 +558,24 @@ int32_t HalImpl::presentDisplay(int64_t display, ndk::ScopedFileDescriptor& fenc
     ExynosDisplay* halDisplay;
     RET_IF_ERR(getHalDisplay(display, halDisplay));
 
-    int32_t hwcFence;
+    int32_t hwcFence = -1;
     RET_IF_ERR(mDevice->presentDisplay(halDisplay, &hwcFence));
-    h2a::translate(hwcFence, fence);
+    ndk::ScopedFileDescriptor presentFence(hwcFence);
 
     uint32_t count = 0;
     RET_IF_ERR(halDisplay->getReleaseFences(&count, nullptr, nullptr));
 
-    std::vector<hwc2_layer_t> hwcLayers(count);
-    std::vector<int32_t> hwcFences(count);
+    // A zero-capacity fetch still needs non-null arrays to select the transfer pass.
+    std::vector<hwc2_layer_t> hwcLayers(count ? count : 1);
+    std::vector<int32_t> hwcFences(count ? count : 1, -1);
     RET_IF_ERR(halDisplay->getReleaseFences(&count, hwcLayers.data(), hwcFences.data()));
 
+    // Only the returned entries own fences; unused slots must never become FDs.
+    hwcLayers.resize(count);
+    hwcFences.resize(count);
     h2a::translate(hwcLayers, *outLayers);
     h2a::translate(hwcFences, *outReleaseFences);
+    fence = std::move(presentFence);
 
     return HWC2_ERROR_NONE;
 }
