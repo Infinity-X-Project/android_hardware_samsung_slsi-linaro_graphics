@@ -1717,10 +1717,10 @@ int32_t ExynosMPP::doPostProcessing(struct exynos_image &src, struct exynos_imag
 
     int ret = NO_ERROR;
     bool realloc = false;
-    if (mAssignedSources.size() == 0) {
-        MPP_LOGE("Assigned source size(%zu) is not valid",
-                 mAssignedSources.size());
-        save_frame_info();
+    if (mAssignedSources.size() == 0 || mAssignedSources.size() > NUM_MPP_SRC_BUFS ||
+        mCurrentDstBuf < 0 || mCurrentDstBuf >= NUM_MPP_DST_BUFS(mLogicalType)) {
+        MPP_LOGE("Invalid source count(%zu) or destination index(%d)",
+                 mAssignedSources.size(), mCurrentDstBuf);
         return -EINVAL;
     }
 

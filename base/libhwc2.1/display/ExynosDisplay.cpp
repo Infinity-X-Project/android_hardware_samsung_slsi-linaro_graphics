@@ -2888,7 +2888,8 @@ int32_t ExynosDisplay::presentDisplay(DevicePresentInfo &presentInfo,
 
     handleWindowUpdate();
 
-    setDisplayWinConfigData();
+    if ((ret = setDisplayWinConfigData()) != NO_ERROR)
+        return ret;
 
     if ((ret = deliverWinConfigData(presentInfo)) != NO_ERROR) {
         HWC_LOGE(mDisplayInfo.displayIdentifier, "%s:: fail to deliver win_config (%d)", __func__, ret);

@@ -211,6 +211,8 @@ int32_t ExynosExternalDisplay::postProcessValidate() {
     DISPLAY_LOGD(eDebugExternalDisplay, "");
 
     int32_t ret = ExynosDisplay::postProcessValidate();
+    if (ret != HWC2_ERROR_NONE)
+        return ret;
 
     if (mSkipStartFrame < SKIP_EXTERNAL_FRAME) {
         initDisplay();

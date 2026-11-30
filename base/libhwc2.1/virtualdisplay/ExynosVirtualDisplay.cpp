@@ -322,6 +322,8 @@ int32_t ExynosVirtualDisplay::preProcessValidate(
 int32_t ExynosVirtualDisplay::postProcessValidate() {
     DISPLAY_LOGD(eDebugVirtualDisplay, "%s", __func__);
     int32_t ret = ExynosDisplay::postProcessValidate();
+    if (ret != HWC2_ERROR_NONE)
+        return ret;
 
     if (checkSkipFrame()) {
         handleSkipFrame();
