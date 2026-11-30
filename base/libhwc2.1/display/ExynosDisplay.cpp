@@ -965,6 +965,11 @@ int ExynosDisplay::doExynosComposition() {
             DISPLAY_LOGE("mExynosCompositionInfo.mM2mMPP is NULL");
             return -EINVAL;
         }
+        const int32_t first = mExynosCompositionInfo.mFirstIndex;
+        const int32_t last = mExynosCompositionInfo.mLastIndex;
+        if (!(!mUseDpu && first == -1 && last == -1) &&
+            (first < 0 || last < first || static_cast<size_t>(last) >= mLayers.size()))
+            return -EINVAL;
         mExynosCompositionInfo.mM2mMPP->requestHWStateChange(MPP_HW_STATE_RUNNING);
         /* mAcquireFence is updated, Update image info */
         for (int32_t i = mExynosCompositionInfo.mFirstIndex; i <= mExynosCompositionInfo.mLastIndex; i++) {
@@ -987,6 +992,8 @@ int ExynosDisplay::doExynosComposition() {
 
         setCompositionTargetExynosImage(COMPOSITION_EXYNOS, &src_img, &dst_img);
         if (mExynosCompositionInfo.mM2mMPP->canUseVotf(src_img)) {
+            if (mExynosCompositionInfo.mOtfMPP == nullptr)
+                return -EINVAL;
             VotfInfo votfInfo;
             mExynosCompositionInfo.mOtfMPP->enableVotfInfo(votfInfo);
             mExynosCompositionInfo.mM2mMPP->setVotfInfo(votfInfo);
@@ -2001,6 +2008,17 @@ int ExynosDisplay::deliverWinConfigData(DevicePresentInfo &presentInfo) {
  */
 int ExynosDisplay::setReleaseFences() {
     int release_fd = -1;
+    auto validRange = [&](const ExynosCompositionInfo &info, bool allowEmpty) {
+        if (!info.mHasCompositionLayer)
+            return true;
+        if (allowEmpty && info.mFirstIndex == -1 && info.mLastIndex == -1)
+            return true;
+        return info.mFirstIndex >= 0 && info.mLastIndex >= info.mFirstIndex &&
+               static_cast<size_t>(info.mLastIndex) < mLayers.size();
+    };
+    if (!validRange(mClientCompositionInfo, false) ||
+        !validRange(mExynosCompositionInfo, !mUseDpu))
+        return -EINVAL;
 
     /*
      * Close release fence for client target buffer
@@ -2133,7 +2151,11 @@ int ExynosDisplay::setReleaseFences() {
                      __func__, mExynosCompositionInfo.mWindowIndex);
             return -EINVAL;
         }
-        exynos_win_config_data &config = mDpuData.configs[mExynosCompositionInfo.mWindowIndex];
+        if (!mUseDpu && !mExynosCompositionInfo.mM2mMPP->mUseM2MSrcFence)
+            return -EINVAL;
+        // Non-DPU virtual displays do not own a hardware window config.
+        exynos_win_config_data *config = mUseDpu ?
+            &mDpuData.configs[mExynosCompositionInfo.mWindowIndex] : nullptr;
         for (int i = mExynosCompositionInfo.mFirstIndex; i <= mExynosCompositionInfo.mLastIndex; i++) {
             /* break when only framebuffer target is assigned on ExynosCompositor */
             if (i == -1)
@@ -2151,7 +2173,7 @@ int ExynosDisplay::setReleaseFences() {
                     mExynosCompositionInfo.mM2mMPP->getSrcReleaseFence(i - mExynosCompositionInfo.mFirstIndex);
             else {
                 mLayers[i]->mReleaseFence =
-                    mFenceTracer.hwc_dup(config.rel_fence, mDisplayInfo.displayIdentifier,
+                    mFenceTracer.hwc_dup(config ? config->rel_fence : -1, mDisplayInfo.displayIdentifier,
                                          FENCE_TYPE_SRC_RELEASE, FENCE_IP_LAYER);
             }
         }
@@ -2160,10 +2182,10 @@ int ExynosDisplay::setReleaseFences() {
 #ifdef DISABLE_FENCE
             mExynosCompositionInfo.mM2mMPP->setDstReleaseFence(-1);
 #else
-            if (config.rel_fence >= 0) {
-                mFenceTracer.changeFenceInfoState(config.rel_fence,
+            if (config->rel_fence >= 0) {
+                mFenceTracer.changeFenceInfoState(config->rel_fence,
                                                   mDisplayInfo.displayIdentifier, FENCE_TYPE_DST_RELEASE, FENCE_IP_DPP, FENCE_FROM, true);
-                mExynosCompositionInfo.mM2mMPP->setDstReleaseFence(config.rel_fence, mDisplayInfo);
+                mExynosCompositionInfo.mM2mMPP->setDstReleaseFence(config->rel_fence, mDisplayInfo);
             } else {
                 mExynosCompositionInfo.mM2mMPP->setDstReleaseFence(-1, mDisplayInfo);
             }
@@ -3988,6 +4010,8 @@ int32_t ExynosDisplay::startPostProcessing() {
 
             /* VOTF setting before postprocessing */
             if (m2mMpp->canUseVotf(srcImg)) {
+                if (otfMpp == nullptr)
+                    return handle_err();
                 VotfInfo votfInfo;
                 otfMpp->enableVotfInfo(votfInfo);
                 m2mMpp->setVotfInfo(votfInfo);
