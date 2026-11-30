@@ -100,6 +100,8 @@ ExynosLayer::~ExynosLayer() {
         mMetaParcelFd = -1;
     }
 
+    closeReleaseFence();
+
     if (mAcquireFence != -1)
         mAcquireFence = mFenceTracer.fence_close(mAcquireFence, mDisplayInfo.displayIdentifier,
                                                  FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_UNDEFINED,
@@ -109,6 +111,14 @@ ExynosLayer::~ExynosLayer() {
         mPrevAcquireFence = mFenceTracer.fence_close(mPrevAcquireFence, mDisplayInfo.displayIdentifier,
                                                      FENCE_TYPE_SRC_DUP_ACQUIRE, FENCE_IP_UNDEFINED,
                                                      "layer::destructor: mPrevAcquireFence");
+}
+
+void ExynosLayer::closeReleaseFence() {
+    if (mReleaseFence >= 0) {
+        mReleaseFence = mFenceTracer.fence_close(mReleaseFence, mDisplayInfo.displayIdentifier,
+                                                FENCE_TYPE_SRC_RELEASE, FENCE_IP_LAYER,
+                                                "layer: uncollected release fence");
+    }
 }
 
 void ExynosLayer::alignSourceCrop(DeviceValidateInfo &validateInfo) {

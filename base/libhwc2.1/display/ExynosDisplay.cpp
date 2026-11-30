@@ -522,12 +522,13 @@ void ExynosDisplay::checkIgnoreLayers() {
              * Directly close without counting down
              * because it was not counted by validate
              */
-            if (layer->mAcquireFence > 0) {
-                close(layer->mAcquireFence);
+            if (layer->mAcquireFence >= 0) {
+                layer->mAcquireFence = mFenceTracer.fence_close(layer->mAcquireFence,
+                        mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_LAYER);
             }
             layer->mAcquireFence = -1;
 
-            layer->mReleaseFence = -1;
+            layer->closeReleaseFence();
             mIgnoreLayers.push_back(layer);
             mLayers.removeAt(index);
         } else {
@@ -705,7 +706,7 @@ int ExynosDisplay::handleStaticLayers(ExynosCompositionInfo &compositionInfo) {
                                          mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_ALL,
                                          "display::handleStaticLayers: layer acq_fence");
             mLayers[i]->mAcquireFence = -1;
-            mLayers[i]->mReleaseFence = -1;
+            mLayers[i]->closeReleaseFence();
         }
 
         if (compositionInfo.mTargetBuffer == NULL) {
@@ -2668,7 +2669,7 @@ int32_t ExynosDisplay::handleSkipPresent(int32_t *outPresentFence) {
     closeFencesForSkipFrame(RENDERING_STATE_PRESENTED);
     *outPresentFence = -1;
     for (size_t i = 0; i < mLayers.size(); i++) {
-        mLayers[i]->mReleaseFence = -1;
+        mLayers[i]->closeReleaseFence();
     }
     if (mNeedSkipValidatePresent) {
         ALOGD("\t%s: This display might have been turned on after first validate time",
@@ -2701,7 +2702,7 @@ int32_t ExynosDisplay::forceSkipPresentDisplay(int32_t *outPresentFence) {
     *outPresentFence = -1;
 
     for (size_t i = 0; i < mLayers.size(); i++) {
-        mLayers[i]->mReleaseFence = -1;
+        mLayers[i]->closeReleaseFence();
     }
     mRenderingState = RENDERING_STATE_PRESENTED;
 
@@ -2833,7 +2834,7 @@ int32_t ExynosDisplay::presentDisplay(DevicePresentInfo &presentInfo,
         mLayers[i]->setExynosImage(srcImg, dstImg);
 
         if (mLayers[i]->mExynosCompositionType == HWC2_COMPOSITION_CLIENT) {
-            mLayers[i]->mReleaseFence = -1;
+            mLayers[i]->closeReleaseFence();
             mLayers[i]->mAcquireFence =
                 mFenceTracer.fence_close(mLayers[i]->mAcquireFence, mDisplayInfo.displayIdentifier,
                                          FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_LAYER,

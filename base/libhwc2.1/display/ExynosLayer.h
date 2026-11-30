@@ -47,6 +47,7 @@ class ExynosLayer : public ExynosMPPSource {
   public:
     ExynosLayer(DisplayInfo displayInfo);
     virtual ~ExynosLayer();
+    void closeReleaseFence();
 
     DisplayInfo mDisplayInfo;
 

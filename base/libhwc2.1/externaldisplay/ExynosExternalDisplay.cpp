@@ -113,7 +113,7 @@ void ExynosExternalDisplay::closeExternalDisplay() {
         layer->mAcquireFence = mFenceTracer.fence_close(layer->mAcquireFence,
                                                         mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_LAYER,
                                                         "ext::closeExternalDisplay: layer acq_fence");
-        layer->mReleaseFence = -1;
+        layer->closeReleaseFence();
         layer->mLayerBuffer = NULL;
     }
 
@@ -219,7 +219,9 @@ int32_t ExynosExternalDisplay::postProcessValidate() {
             ExynosLayer *layer = mLayers[i];
             if (layer) {
                 layer->mValidateCompositionType = HWC2_COMPOSITION_CLIENT;
-                layer->mReleaseFence = layer->mAcquireFence;
+                // This startup frame is skipped; the acquire fence remains owned
+                // by the layer until the skip path closes it.
+                layer->closeReleaseFence();
             }
         }
 
@@ -265,13 +267,13 @@ int32_t ExynosExternalDisplay::presentDisplay(
             layer->mAcquireFence = mFenceTracer.fence_close(layer->mAcquireFence,
                                                             mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_LAYER,
                                                             "ext::presentDisplay: layer acq_fence, skip case");
-            layer->mReleaseFence = -1;
+            layer->closeReleaseFence();
         }
         mClientCompositionInfo.mAcquireFence =
             mFenceTracer.fence_close(mClientCompositionInfo.mAcquireFence,
                                      mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_FB,
                                      "ext::presentDisplay: client_comp acq_fence, skip case");
-        mClientCompositionInfo.mReleaseFence = -1;
+        // initDisplay() closes any owned composition release fence.
 
         /* this frame is not presented, but mRenderingState is updated to RENDERING_STATE_PRESENTED */
         initDisplay();
