@@ -235,6 +235,11 @@ bool ExynosVirtualDisplay::is2StepBlendingRequired(exynos_image &src, buffer_han
 
 int32_t ExynosVirtualDisplay::setOutputBuffer(
     buffer_handle_t buffer, int32_t releaseFence) {
+    const int newFence = mFenceTracer.hwc_dup(releaseFence, mDisplayInfo.displayIdentifier,
+                                             FENCE_TYPE_DST_RELEASE, FENCE_IP_OUTBUF, true);
+    if (releaseFence >= 0 && newFence < 0)
+        return HWC2_ERROR_NO_RESOURCES;
+
     mOutputBuffer = buffer;
     if (mOutputBufferReleaseFenceFd >= 0) {
         mOutputBufferReleaseFenceFd = mFenceTracer.fence_close(
@@ -243,8 +248,7 @@ int32_t ExynosVirtualDisplay::setOutputBuffer(
             "ExynosVirtualDisplay::setOutputBuffer: standalone writeback rel_fence");
     }
 
-    mOutputBufferReleaseFenceFd = mFenceTracer.hwc_dup(releaseFence, mDisplayInfo.displayIdentifier,
-                                                       FENCE_TYPE_DST_RELEASE, FENCE_IP_OUTBUF, true);
+    mOutputBufferReleaseFenceFd = newFence;
 
     if (!mUseDpu && mExynosCompositionInfo.mM2mMPP != NULL) {
         mExynosCompositionInfo.mM2mMPP->setOutBuf(mOutputBuffer,

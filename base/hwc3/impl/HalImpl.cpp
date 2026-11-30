@@ -928,13 +928,9 @@ int32_t HalImpl::setOutputBuffer(int64_t display, buffer_handle_t buffer,
     int32_t hwcFence;
     a2h::translate(releaseFence, hwcFence);
 
-    auto err = halDisplay->setOutputBuffer(buffer, hwcFence);
-    // unlike in setClientTarget, releaseFence is owned by us
-    if (err == HWC2_ERROR_NONE && hwcFence >= 0) {
-        close(hwcFence);
-    }
-
-    return err;
+    // setOutputBuffer borrows the fence and duplicates it for its own use.
+    ndk::ScopedFileDescriptor ownedFence(hwcFence);
+    return halDisplay->setOutputBuffer(buffer, ownedFence.get());
 }
 
 int32_t HalImpl::setPowerMode(int64_t display, PowerMode mode) {
