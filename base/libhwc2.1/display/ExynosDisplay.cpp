@@ -2101,9 +2101,12 @@ int ExynosDisplay::setReleaseFences() {
             mLayers[i]->mOtfMPP->setHWStateFence(-1);
         }
         if (mLayers[i]->mM2mMPP != NULL) {
-            if (mLayers[i]->mM2mMPP->mUseM2MSrcFence)
-                mLayers[i]->mReleaseFence = mLayers[i]->mM2mMPP->getSrcReleaseFence(0);
-            else {
+            if (mLayers[i]->mM2mMPP->mUseM2MSrcFence) {
+                release_fd = mLayers[i]->mM2mMPP->getSrcReleaseFence(0);
+                if (release_fd < -1)
+                    return release_fd;
+                mLayers[i]->mReleaseFence = release_fd;
+            } else {
                 mLayers[i]->mReleaseFence = mFenceTracer.checkFenceDebug(mDisplayInfo.displayIdentifier,
                                                                          FENCE_TYPE_SRC_RELEASE, FENCE_IP_DPP,
                                                                          mFenceTracer.hwc_dup(config.rel_fence, mDisplayInfo.displayIdentifier,
@@ -2112,7 +2115,8 @@ int ExynosDisplay::setReleaseFences() {
 
             mLayers[i]->mM2mMPP->resetSrcReleaseFence();
 #ifdef DISABLE_FENCE
-            mLayers[i]->mM2mMPP->setDstReleaseFence(-1);
+            if ((ret = mLayers[i]->mM2mMPP->setDstReleaseFence(-1, mDisplayInfo)) != NO_ERROR)
+                return ret;
 #else
             if (config.rel_fence >= 0) {
                 release_fd = config.rel_fence;
@@ -2181,10 +2185,12 @@ int ExynosDisplay::setReleaseFences() {
                 return -EINVAL;
             }
 
-            if (mExynosCompositionInfo.mM2mMPP->mUseM2MSrcFence)
-                mLayers[i]->mReleaseFence =
-                    mExynosCompositionInfo.mM2mMPP->getSrcReleaseFence(i - mExynosCompositionInfo.mFirstIndex);
-            else {
+            if (mExynosCompositionInfo.mM2mMPP->mUseM2MSrcFence) {
+                release_fd = mExynosCompositionInfo.mM2mMPP->getSrcReleaseFence(i - mExynosCompositionInfo.mFirstIndex);
+                if (release_fd < -1)
+                    return release_fd;
+                mLayers[i]->mReleaseFence = release_fd;
+            } else {
                 mLayers[i]->mReleaseFence =
                     mFenceTracer.hwc_dup(config ? config->rel_fence : -1, mDisplayInfo.displayIdentifier,
                                          FENCE_TYPE_SRC_RELEASE, FENCE_IP_LAYER);
@@ -2193,7 +2199,8 @@ int ExynosDisplay::setReleaseFences() {
         mExynosCompositionInfo.mM2mMPP->resetSrcReleaseFence();
         if (mUseDpu) {
 #ifdef DISABLE_FENCE
-            mExynosCompositionInfo.mM2mMPP->setDstReleaseFence(-1);
+            if ((ret = mExynosCompositionInfo.mM2mMPP->setDstReleaseFence(-1, mDisplayInfo)) != NO_ERROR)
+                return ret;
 #else
             if (config->rel_fence >= 0) {
                 mFenceTracer.changeFenceInfoState(config->rel_fence,
