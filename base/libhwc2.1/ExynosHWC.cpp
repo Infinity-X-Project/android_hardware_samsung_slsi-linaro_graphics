@@ -237,7 +237,6 @@ int32_t exynos_destroyVirtualDisplay(hwc2_device_t *dev, hwc2_display_t display)
     if (exynosDevice) {
         ExynosDisplay *exynosDisplay = checkDisplay(exynosDevice, display);
         if (exynosDisplay) {
-            exynosDisplay->destroyLayers();
             return exynosDevice->destroyVirtualDisplay(exynosDisplay);
         }
     }

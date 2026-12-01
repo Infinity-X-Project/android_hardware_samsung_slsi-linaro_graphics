@@ -100,6 +100,7 @@ void ExynosVirtualDisplay::createVirtualDisplay(uint32_t width, uint32_t height,
 }
 
 void ExynosVirtualDisplay::destroyVirtualDisplay() {
+    Mutex::Autolock lock(mDisplayMutex);
     DISPLAY_LOGI("%s", __func__);
 
     if (mUseDpu && mPlugState) {
@@ -111,6 +112,7 @@ void ExynosVirtualDisplay::destroyVirtualDisplay() {
         mDisplayInterface->setPowerMode(HWC_POWER_MODE_OFF);
     }
 
+    destroyLayers();
     closeOutputFences();
     mOutputBuffer = nullptr;
     mPlugState = false;

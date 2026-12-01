@@ -1875,6 +1875,8 @@ int32_t ExynosMPP::resetSrcReleaseFence() {
 }
 
 int32_t ExynosMPP::getDstImageInfo(exynos_image *img) {
+    if (!img || mAssignedSources.size() == 0)
+        return -EINVAL;
     if ((mCurrentDstBuf < 0) || (mCurrentDstBuf >= NUM_MPP_DST_BUFS(mLogicalType)) ||
         (mAssignedDisplayInfo.displayIdentifier.id == UINT32_MAX)) {
         MPP_LOGE("mCurrentDstBuf(%d), mAssignedDisplay(0x%8x)",

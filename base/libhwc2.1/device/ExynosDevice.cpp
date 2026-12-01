@@ -555,6 +555,8 @@ int32_t ExynosDevice::createVirtualDisplay(
  */
 int32_t ExynosDevice::destroyVirtualDisplay(ExynosDisplay *display) {
     Mutex::Autolock lock(mMutex);
+    if (!display || display->mType != HWC_DISPLAY_VIRTUAL)
+        return HWC2_ERROR_BAD_DISPLAY;
 
     ((ExynosVirtualDisplay *)display)->destroyVirtualDisplay();
     mResourceManager->reloadResourceForHWFC();

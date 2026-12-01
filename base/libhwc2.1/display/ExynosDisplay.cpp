@@ -1183,6 +1183,8 @@ int32_t ExynosDisplay::configureHandle(ExynosLayer &layer, int fence_fd,
 
     if (m2mMPP != NULL) {
         DISPLAY_LOGD(eDebugWinConfig, "\tUse m2mMPP, bufIndex: %d", m2mMPP->mCurrentDstBuf);
+        if (m2mMPP->mAssignedSources.size() == 0)
+            return -EINVAL;
         dumpExynosImage(eDebugWinConfig, m2mMPP->mAssignedSources[0]->mMidImg);
         exynos_image mpp_dst_img;
         if (m2mMPP->getDstImageInfo(&mpp_dst_img) == NO_ERROR) {
@@ -1200,6 +1202,7 @@ int32_t ExynosDisplay::configureHandle(ExynosLayer &layer, int fence_fd,
             m2mMPP->resetDstAcquireFence();
         } else {
             HWC_LOGE(mDisplayInfo.displayIdentifier, "%s:: Failed to get dst info of m2mMPP", __func__);
+            return -EINVAL;
         }
         cfg.dataspace = mpp_dst_img.dataSpace;
 
