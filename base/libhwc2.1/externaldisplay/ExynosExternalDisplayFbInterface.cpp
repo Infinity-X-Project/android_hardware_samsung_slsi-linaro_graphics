@@ -88,7 +88,7 @@ int32_t ExynosExternalDisplayFbInterface::getDisplayConfigs(uint32_t *outNumConf
     exynos_displayport_data dp_data = {};
 
     if (outConfigs != NULL) {
-        if (mConfigurations.size() != *outNumConfigs) {
+        if (mConfigurations.size() == 0 || mConfigurations.size() != *outNumConfigs) {
             HWC_LOGE(mDisplayIdentifier, "%s outNumConfigs(%d) is different with the number of configurations(%zu)",
                      mDisplayIdentifier.name.c_str(), *outNumConfigs, mConfigurations.size());
             return HWC2_ERROR_BAD_PARAMETER;
