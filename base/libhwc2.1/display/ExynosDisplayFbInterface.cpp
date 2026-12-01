@@ -101,8 +101,8 @@ int32_t ExynosDisplayFbInterface::getDisplayConfigs(uint32_t *outNumConfigs,
             configs.vsyncPeriod = 1000000000 / 60;
             configs.width = info.xres;
             configs.height = info.yres;
-            configs.Xdpi = 1000 * (info.xres * 25.4f) / info.width;
-            configs.Ydpi = 1000 * (info.yres * 25.4f) / info.height;
+            configs.Xdpi = info.width ? 1000 * (info.xres * 25.4f) / info.width : 0;
+            configs.Ydpi = info.height ? 1000 * (info.yres * 25.4f) / info.height : 0;
             configs.groupId = 0;
             displayConfigs.insert(std::make_pair(0, configs));
             return HWC2_ERROR_NONE;
@@ -126,7 +126,14 @@ int32_t ExynosDisplayFbInterface::getDisplayConfigs(uint32_t *outNumConfigs,
             outConfigs[i] = i;
             if (ioctl(mDisplayFd, EXYNOS_GET_DISPLAY_MODE, &mode) < 0) {
                 ALOGI("Not support EXYNOS_GET_DISPLAY_MODE: index(%d) %s", i, strerror(errno));
-                return use_legacy(displayConfigs);
+                const int32_t ret = use_legacy(displayConfigs);
+                *outNumConfigs = ret == HWC2_ERROR_NONE ? 1 : 0;
+                return ret;
+            }
+            if (mode.fps == 0 || mode.width == 0 || mode.height == 0) {
+                displayConfigs.clear();
+                *outNumConfigs = 0;
+                return HWC2_ERROR_BAD_CONFIG;
             }
             displayConfigs_t configs;
             configs.vsyncPeriod = 1000000000 / mode.fps;
@@ -134,8 +141,8 @@ int32_t ExynosDisplayFbInterface::getDisplayConfigs(uint32_t *outNumConfigs,
             configs.height = mode.height;
             configs.groupId = mode.group;
 
-            configs.Xdpi = 1000 * (mode.width * 25.4f) / mode.mm_width;
-            configs.Ydpi = 1000 * (mode.height * 25.4f) / mode.mm_height;
+            configs.Xdpi = mode.mm_width ? 1000 * (mode.width * 25.4f) / mode.mm_width : 0;
+            configs.Ydpi = mode.mm_height ? 1000 * (mode.height * 25.4f) / mode.mm_height : 0;
             ALOGI("Display config : %d, vsync : %d, width : %d, height : %d, xdpi : %d, ydpi : %d, groupId: %d",
                   i, configs.vsyncPeriod, configs.width, configs.height, configs.Xdpi, configs.Ydpi, configs.groupId);
             displayConfigs.insert(std::make_pair(i, configs));

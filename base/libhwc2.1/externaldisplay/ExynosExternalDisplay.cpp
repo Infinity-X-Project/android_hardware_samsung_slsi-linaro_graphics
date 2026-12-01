@@ -125,9 +125,15 @@ int ExynosExternalDisplay::getDisplayConfigs(uint32_t *outNumConfigs, hwc2_confi
     if (ret)
         DISPLAY_LOGE("%s:: failed to getDisplayConfigs, ret(%d)", __func__, ret);
 
-    if (outConfigs) {
-        mActiveConfig = outConfigs[0];
-        displayConfigs_t displayConfig = mDisplayConfigs[mActiveConfig];
+    if (ret != HWC2_ERROR_NONE || !outConfigs || *outNumConfigs == 0)
+        return ret;
+
+    {
+        const auto config = mDisplayConfigs.find(outConfigs[0]);
+        if (config == mDisplayConfigs.end())
+            return HWC2_ERROR_BAD_CONFIG;
+        mActiveConfig = config->first;
+        displayConfigs_t displayConfig = config->second;
         mXres = displayConfig.width;
         mYres = displayConfig.height;
         mVsyncPeriod = displayConfig.vsyncPeriod;
