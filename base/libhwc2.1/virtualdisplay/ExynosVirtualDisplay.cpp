@@ -69,6 +69,7 @@ ExynosVirtualDisplay::ExynosVirtualDisplay(DisplayIdentifier node)
 }
 
 ExynosVirtualDisplay::~ExynosVirtualDisplay() {
+    closeOutputFences();
 }
 
 void ExynosVirtualDisplay::createVirtualDisplay(uint32_t width, uint32_t height, int32_t *format) {
@@ -110,6 +111,8 @@ void ExynosVirtualDisplay::destroyVirtualDisplay() {
         mDisplayInterface->setPowerMode(HWC_POWER_MODE_OFF);
     }
 
+    closeOutputFences();
+    mOutputBuffer = nullptr;
     mPlugState = false;
     mDisplayWidth = 0;
     mDisplayHeight = 0;
@@ -365,8 +368,11 @@ int32_t ExynosVirtualDisplay::presentDisplay(
     if (ret == HWC2_ERROR_NONE && !mUseDpu && *outPresentFence == -1 &&
         mOutputBufferAcquireFenceFd >= 0) {
         *outPresentFence = mOutputBufferAcquireFenceFd;
+        mFenceTracer.setFenceInfo(*outPresentFence, mDisplayInfo.displayIdentifier,
+                                  FENCE_TYPE_PRESENT, FENCE_IP_G2D, FENCE_TO);
         mOutputBufferAcquireFenceFd = -1;
     }
+    closeOutputFences();
 
     DISPLAY_LOGD(eDebugVirtualDisplay, "%s:: outPresentFence(%d)", __func__, *outPresentFence);
 
@@ -380,6 +386,8 @@ int ExynosVirtualDisplay::setWinConfigData(DevicePresentInfo &presentInfo) {
         buffer_handle_t outbufHandle = mOutputBuffer;
 
         ret = ExynosDisplay::setWinConfigData(presentInfo);
+        if (ret != NO_ERROR)
+            return ret;
 
         if (outbufHandle && !(mSkipFrameCount > 0)) {
             mDpuData.enable_standalone_writeback = true;
@@ -444,11 +452,12 @@ int ExynosVirtualDisplay::setReleaseFences() {
         return ret;
 
     if (!mUseDpu) {
+        mOutputBufferAcquireFenceFd = mFenceTracer.fence_close(
+            mOutputBufferAcquireFenceFd, mDisplayInfo.displayIdentifier,
+            FENCE_TYPE_PRESENT, FENCE_IP_G2D);
         mOutputBufferAcquireFenceFd =
             mFenceTracer.checkFenceDebug(mDisplayInfo.displayIdentifier,
                                          FENCE_TYPE_PRESENT, FENCE_IP_G2D, mExynosCompositionInfo.mAcquireFence);
-        mFenceTracer.setFenceInfo(mExynosCompositionInfo.mAcquireFence, mDisplayInfo.displayIdentifier,
-                                  FENCE_TYPE_PRESENT, FENCE_IP_G2D, FENCE_TO);
         mExynosCompositionInfo.mAcquireFence = -1;
     }
 
@@ -608,10 +617,17 @@ void ExynosVirtualDisplay::handleAcquireFence() {
     mClientCompositionInfo.mAcquireFence = mFenceTracer.fence_close(
         mClientCompositionInfo.mAcquireFence, mDisplayInfo.displayIdentifier,
         FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_FB);
+    closeOutputFences();
+    DISPLAY_LOGD(eDebugVirtualDisplay, "%s", __func__);
+}
+
+void ExynosVirtualDisplay::closeOutputFences() {
+    mOutputBufferAcquireFenceFd = mFenceTracer.fence_close(
+        mOutputBufferAcquireFenceFd, mDisplayInfo.displayIdentifier,
+        FENCE_TYPE_PRESENT, FENCE_IP_G2D);
     mOutputBufferReleaseFenceFd = mFenceTracer.fence_close(
         mOutputBufferReleaseFenceFd, mDisplayInfo.displayIdentifier,
         FENCE_TYPE_DST_RELEASE, FENCE_IP_ALL);
-    DISPLAY_LOGD(eDebugVirtualDisplay, "%s", __func__);
 }
 
 int32_t ExynosVirtualDisplay::getHdrCapabilities(uint32_t *outNumTypes,

@@ -180,6 +180,7 @@ class ExynosVirtualDisplay : public ExynosDisplay {
     void handleSkipFrame();
 
     void handleAcquireFence();
+    void closeOutputFences();
 
     /**
      * Display width, height information set by surfaceflinger
