@@ -18,6 +18,7 @@
 
 #include <hardware/hwcomposer2.h>
 #include <vector>
+#include <mutex>
 #include "ExynosMPPType.h"
 
 using namespace android;
@@ -191,8 +192,24 @@ typedef enum restriction_classification {
 } restriction_classification_t;
 
 struct exynos_callback_info_t {
-    hwc2_callback_data_t callbackData = nullptr;
-    hwc2_function_pointer_t funcPointer = nullptr;
+    struct Snapshot {
+        hwc2_callback_data_t callbackData = nullptr;
+        hwc2_function_pointer_t funcPointer = nullptr;
+    };
+
+    void store(hwc2_callback_data_t data, hwc2_function_pointer_t func) {
+        std::lock_guard<std::mutex> lock(mMutex);
+        mInfo = {data, func};
+    }
+
+    Snapshot load() const {
+        std::lock_guard<std::mutex> lock(mMutex);
+        return mInfo;
+    }
+
+private:
+    mutable std::mutex mMutex;
+    Snapshot mInfo;
 };
 
 typedef struct update_time_info {

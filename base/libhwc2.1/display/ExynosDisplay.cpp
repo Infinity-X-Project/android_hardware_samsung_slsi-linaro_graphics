@@ -3701,11 +3701,10 @@ int32_t ExynosDisplay::updateConfigRequestAppliedTime() {
 int32_t ExynosDisplay::updateVsyncAppliedTimeLine(int64_t actualChangeTime) {
     hwc2_callback_data_t vsync_callbackData = nullptr;
     HWC2_PFN_VSYNC_PERIOD_TIMING_CHANGED vsync_callbackFunc = nullptr;
-    if (mCallbackInfos[HWC2_CALLBACK_VSYNC_PERIOD_TIMING_CHANGED].funcPointer != NULL) {
-        vsync_callbackData =
-            mCallbackInfos[HWC2_CALLBACK_VSYNC_PERIOD_TIMING_CHANGED].callbackData;
-        vsync_callbackFunc =
-            (HWC2_PFN_VSYNC_PERIOD_TIMING_CHANGED)mCallbackInfos[HWC2_CALLBACK_VSYNC_PERIOD_TIMING_CHANGED].funcPointer;
+    const auto callback = mCallbackInfos[HWC2_CALLBACK_VSYNC_PERIOD_TIMING_CHANGED].load();
+    if (callback.funcPointer != NULL) {
+        vsync_callbackData = callback.callbackData;
+        vsync_callbackFunc = (HWC2_PFN_VSYNC_PERIOD_TIMING_CHANGED)callback.funcPointer;
     }
 
     DISPLAY_LOGD(eDebugDisplayConfig, "Vsync applied time is changed (%" PRId64 "-> %" PRId64 ")",
@@ -5697,7 +5696,7 @@ void ExynosDisplay::handleVsync(uint64_t timestamp) {
     if (mIsVsyncDisplay) {
         /* Vsync callback must pass display ID of primary display 0. */
         auto vsyncCallbackInfo =
-            mCallbackInfos[HWC2_CALLBACK_VSYNC];
+            mCallbackInfos[HWC2_CALLBACK_VSYNC].load();
         if (vsyncCallbackInfo.funcPointer &&
             vsyncCallbackInfo.callbackData)
             ((HWC2_PFN_VSYNC)vsyncCallbackInfo.funcPointer)(
@@ -5705,7 +5704,7 @@ void ExynosDisplay::handleVsync(uint64_t timestamp) {
                 getDisplayId(HWC_DISPLAY_PRIMARY, 0), timestamp);
 
         auto vsync_2_4CallbackInfo =
-            mCallbackInfos[HWC2_CALLBACK_VSYNC_2_4];
+            mCallbackInfos[HWC2_CALLBACK_VSYNC_2_4].load();
         if (vsync_2_4CallbackInfo.funcPointer &&
             vsync_2_4CallbackInfo.callbackData)
             ((HWC2_PFN_VSYNC_2_4)vsync_2_4CallbackInfo.funcPointer)(
@@ -5715,10 +5714,10 @@ void ExynosDisplay::handleVsync(uint64_t timestamp) {
 }
 
 void ExynosDisplay::invalidate() {
-    HWC2_PFN_REFRESH callbackFunc =
-        (HWC2_PFN_REFRESH)mCallbackInfos[HWC2_CALLBACK_REFRESH].funcPointer;
+    const auto callback = mCallbackInfos[HWC2_CALLBACK_REFRESH].load();
+    HWC2_PFN_REFRESH callbackFunc = (HWC2_PFN_REFRESH)callback.funcPointer;
     if (callbackFunc != NULL)
-        callbackFunc(mCallbackInfos[HWC2_CALLBACK_REFRESH].callbackData,
+        callbackFunc(callback.callbackData,
                      getDisplayId(HWC_DISPLAY_PRIMARY, 0));
     else
         DISPLAY_LOGE("%s:: refresh callback is not registered", __func__);
@@ -5727,10 +5726,10 @@ void ExynosDisplay::invalidate() {
 void ExynosDisplay::hotplug() {
     DISPLAY_LOGD(eDebugHWC, "call hotplug callback");
 
-    HWC2_PFN_HOTPLUG callbackFunc =
-        (HWC2_PFN_HOTPLUG)mCallbackInfos[HWC2_CALLBACK_HOTPLUG].funcPointer;
+    const auto callback = mCallbackInfos[HWC2_CALLBACK_HOTPLUG].load();
+    HWC2_PFN_HOTPLUG callbackFunc = (HWC2_PFN_HOTPLUG)callback.funcPointer;
     if (callbackFunc != NULL)
-        callbackFunc(mCallbackInfos[HWC2_CALLBACK_HOTPLUG].callbackData, mDisplayId,
+        callbackFunc(callback.callbackData, mDisplayId,
                      mHpdStatus ? HWC2_CONNECTION_CONNECTED : HWC2_CONNECTION_DISCONNECTED);
     else
         DISPLAY_LOGE("%s:: hotplug callback is not registered", __func__);

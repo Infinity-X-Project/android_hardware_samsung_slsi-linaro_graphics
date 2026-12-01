@@ -713,18 +713,16 @@ int32_t ExynosDevice::registerCallback(
     if (descriptor < 0 || descriptor > HWC2_CALLBACK_SEAMLESS_POSSIBLE)
         return HWC2_ERROR_BAD_PARAMETER;
 
-    mCallbackInfos[descriptor].callbackData = callbackData;
-    mCallbackInfos[descriptor].funcPointer = point;
+    mCallbackInfos[descriptor].store(callbackData, point);
 
     for (size_t i = 0; i < mDisplays.size(); i++) {
-        mDisplays[i]->mCallbackInfos[descriptor].callbackData = callbackData;
-        mDisplays[i]->mCallbackInfos[descriptor].funcPointer = point;
+        mDisplays[i]->mCallbackInfos[descriptor].store(callbackData, point);
     }
 
     /* Call hotplug callback for primary display*/
     if (descriptor == HWC2_CALLBACK_HOTPLUG) {
         HWC2_PFN_HOTPLUG callbackFunc =
-            (HWC2_PFN_HOTPLUG)mCallbackInfos[descriptor].funcPointer;
+            (HWC2_PFN_HOTPLUG)point;
         if (callbackFunc != NULL) {
             callbackFunc(callbackData, getDisplayId(HWC_DISPLAY_PRIMARY, 0), HWC2_CONNECTION_CONNECTED);
             ExynosDisplay *exynosDisplay = getDisplay(getDisplayId(HWC_DISPLAY_PRIMARY, 0));
@@ -741,10 +739,10 @@ int32_t ExynosDevice::registerCallback(
 }
 
 void ExynosDevice::invalidate() {
-    HWC2_PFN_REFRESH callbackFunc =
-        (HWC2_PFN_REFRESH)mCallbackInfos[HWC2_CALLBACK_REFRESH].funcPointer;
+    const auto callback = mCallbackInfos[HWC2_CALLBACK_REFRESH].load();
+    HWC2_PFN_REFRESH callbackFunc = (HWC2_PFN_REFRESH)callback.funcPointer;
     if (callbackFunc != NULL)
-        callbackFunc(mCallbackInfos[HWC2_CALLBACK_REFRESH].callbackData,
+        callbackFunc(callback.callbackData,
                      getDisplayId(HWC_DISPLAY_PRIMARY, 0));
     else
         ALOGE("%s:: refresh callback is not registered", __func__);
