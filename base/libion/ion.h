@@ -17,6 +17,7 @@
 #ifndef _ION_H
 #define _ION_H
 
+#include <atomic>
 #include <errno.h>
 #include <log/log.h>
 
@@ -83,7 +84,7 @@ private:
     int query_heap_id(int ion_fd, unsigned int legacy_heap_mask);
 
     SystemInterface &systemInterface;
-    bool dma_buf_trace_supported;
+    std::atomic<bool> dma_buf_trace_supported;
     enum exp_version version;
 };
 #endif

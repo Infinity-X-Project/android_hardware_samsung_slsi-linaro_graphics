@@ -105,7 +105,7 @@ int DmabufExporter::legacy_free_handle(int ion_fd, int handle) {
 
 int DmabufExporter::alloc_legacy(int ion_fd, size_t len, unsigned int heap_mask, unsigned int flags) {
     int ret;
-    struct ion_fd_data fd_data;
+    struct ion_fd_data fd_data = {};
     struct ion_allocation_data alloc_data = {
         .len = len,
         .align = 0,
@@ -121,10 +121,14 @@ int DmabufExporter::alloc_legacy(int ion_fd, size_t len, unsigned int heap_mask,
     }
 
     fd_data.handle = alloc_data.handle;
+    fd_data.fd = -1;
 
     ret = systemInterface.Ioctl(ion_fd, ION_IOC_SHARE, &fd_data);
-    legacy_free_handle(ion_fd, alloc_data.handle);
+    const int share_errno = errno;
+    if (legacy_free_handle(ion_fd, alloc_data.handle) < 0)
+        ALOGE("%s: failed to release legacy ION handle: %s", __func__, strerror(errno));
     if (ret < 0) {
+        errno = share_errno;
         ALOGE("%s(%d, %zu, %#x, %#x) ION_IOC_SHARE failed: %s", __func__,
               ion_fd, len, heap_mask, flags, strerror(errno));
         return -1;
@@ -292,12 +296,12 @@ int DmabufExporter::alloc(int ion_fd, size_t len, unsigned int legacy_heap_mask,
 
 int DmabufExporter::trace_buffer(int fd)
 {
-    if (!dma_buf_trace_supported)
+    if (!dma_buf_trace_supported.load(std::memory_order_relaxed))
         return 0;
 
     if (systemInterface.Ioctl(fd, DMA_BUF_IOCTL_TRACK) < 0) {
         if (errno == ENOTTY) {
-            dma_buf_trace_supported = false;
+            dma_buf_trace_supported.store(false, std::memory_order_relaxed);
             return 0;
         }
         ALOGE("%s(%d) failed: %s", __func__, fd, strerror(errno));
@@ -309,7 +313,7 @@ int DmabufExporter::trace_buffer(int fd)
 
 int DmabufExporter::untrace_buffer(int fd)
 {
-    if (!dma_buf_trace_supported)
+    if (!dma_buf_trace_supported.load(std::memory_order_relaxed))
         return 0;
 
     if (systemInterface.Ioctl(fd, DMA_BUF_IOCTL_UNTRACK) < 0) {
