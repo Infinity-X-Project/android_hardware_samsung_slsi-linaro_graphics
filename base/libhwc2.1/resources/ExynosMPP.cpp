@@ -1235,7 +1235,7 @@ int32_t ExynosMPP::setupLayer(exynos_mpp_img_info *srcImgInfo, struct exynos_ima
     uint32_t bufferNum = formatDesc.bufferNum;
     android_dataspace_t dataspace = src.dataSpace;
 
-    if (bufferNum == 0) {
+    if (bufferNum == 0 || bufferNum > MAX_HW2D_PLANES) {
         MPP_LOGE("%s:: Fail to get bufferNum(%d), format(%s)", __func__, bufferNum, formatDesc.name.c_str());
         return -EINVAL;
     }
@@ -1373,7 +1373,7 @@ android_dataspace_t ExynosMPP::getDstDataspace(int dstFormat,
 dstMetaInfo_t ExynosMPP::getDstMetaInfo(android_dataspace_t dstDataspace) {
     dstMetaInfo_t metaInfo;
 
-    if ((mAssignedSources.size() <= 1) &&
+    if ((mAssignedSources.size() == 1) &&
         (mAssignedSources[0]->mSrcImg.dataSpace == dstDataspace) &&
         (mAssignedSources[0]->mSrcImg.metaParcel != nullptr)) {
         metaInfo.minLuminance =
@@ -1401,12 +1401,14 @@ int32_t ExynosMPP::setupDst(exynos_mpp_img_info *dstImgInfo) {
     int ret = NO_ERROR;
     bool isComposition = (mMaxSrcLayerNum > 1);
     buffer_handle_t dstHandle = dstImgInfo->bufferHandle;
-    int bufFds[MAX_HW2D_PLANES];
-    size_t bufLength[MAX_HW2D_PLANES];
+    if (!dstHandle)
+        return -EINVAL;
+    int bufFds[MAX_HW2D_PLANES] = {-1, -1, -1};
+    size_t bufLength[MAX_HW2D_PLANES] = {};
     uint32_t attribute = 0;
     auto formatDesc = dstImgInfo->format.getFormatDesc();
     uint32_t bufferNum = formatDesc.bufferNum;
-    if (bufferNum == 0) {
+    if (bufferNum == 0 || bufferNum > MAX_HW2D_PLANES) {
         MPP_LOGE("%s:: Fail to get bufferNum(%d), format(%s)", __func__,
                  bufferNum, dstImgInfo->format.name().c_str());
         return -EINVAL;
@@ -1505,6 +1507,17 @@ int32_t ExynosMPP::doPostProcessingInternal() {
         return -EINVAL;
     }
 
+    if (sourceNum == 0 || sourceNum > NUM_MPP_SRC_BUFS ||
+        mCurrentDstBuf < 0 || mCurrentDstBuf >= NUM_MPP_DST_BUFS(mLogicalType))
+        return -EINVAL;
+
+    funcReturnCallback clearMetadata([&]() {
+        for (auto &src : mSrcImgs) {
+            if (src.mppLayer)
+                src.mppLayer->clearLayerData();
+        }
+    });
+
     /* setup source layers */
     for (size_t i = 0; i < sourceNum; i++) {
         MPP_LOGD(eDebugMPP, "Setup [%zu] source: %p", i, mAssignedSources[i]);
@@ -1515,10 +1528,8 @@ int32_t ExynosMPP::doPostProcessingInternal() {
         }
     }
 
-    if (mPrevFrameInfo.srcNum > sourceNum) {
-        MPP_LOGD(eDebugMPP, "prev sourceNum(%d), current sourceNum(%zu)",
-                 mPrevFrameInfo.srcNum, sourceNum);
-        for (size_t i = sourceNum; i < mPrevFrameInfo.srcNum; i++) {
+    {
+        for (size_t i = sourceNum; i < NUM_MPP_SRC_BUFS; i++) {
             MPP_LOGD(eDebugMPP, "Remove mSrcImgs[%zu], %p", i, mSrcImgs[i].mppLayer);
             if (mSrcImgs[i].mppLayer != NULL) {
                 delete mSrcImgs[i].mppLayer;
@@ -1652,7 +1663,7 @@ void ExynosMPP::dumpDstBuf() {
     MPP_LOGI("dump image");
     exynosHWCControl.dumpMidBuf = false;
 
-    if ((mDstImgs[mCurrentDstBuf].acrylicAcquireFenceFd > 0) &&
+    if ((mDstImgs[mCurrentDstBuf].acrylicAcquireFenceFd >= 0) &&
         (sync_wait(mDstImgs[mCurrentDstBuf].acrylicAcquireFenceFd, 1000) < 0)) {
         MPP_LOGE("%s:: fence sync_wait error to dump image", __func__);
         return;
@@ -1669,8 +1680,8 @@ void ExynosMPP::dumpDstBuf() {
     }
 
     void *temp = mmap(0, gmeta.size, PROT_READ | PROT_WRITE, MAP_SHARED, gmeta.fd, 0);
-    if (temp == nullptr) {
-        MPP_LOGE("mmap is NULL %s", strerror(errno));
+    if (temp == MAP_FAILED) {
+        MPP_LOGE("mmap failed: %s", strerror(errno));
         fclose(fp);
         return;
     }
@@ -1761,7 +1772,8 @@ int32_t ExynosMPP::doPostProcessing(struct exynos_image &src, struct exynos_imag
         }
         if (ret < 0) {
             MPP_LOGE("%s:: fail to allocate dst buffer[%d]", __func__, mCurrentDstBuf);
-            save_frame_info();
+            mPrevFrameInfo.reset();
+            mWasUsedPrevFrame = false;
             return ret;
         }
         if (mDstImgs[mCurrentDstBuf].format != dst.exynosFormat) {
@@ -1790,7 +1802,8 @@ int32_t ExynosMPP::doPostProcessing(struct exynos_image &src, struct exynos_imag
     if ((ret = doPostProcessingInternal()) < 0) {
         MPP_LOGE("%s:: fail to post processing, ret %d",
                  __func__, ret);
-        save_frame_info();
+        mPrevFrameInfo.reset();
+        mWasUsedPrevFrame = false;
         return ret;
     }
 
