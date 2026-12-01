@@ -1013,6 +1013,15 @@ int ExynosDisplay::doExynosComposition() {
             return ret;
         }
 
+        if (!mUseDpu) {
+            for (const auto *source : mExynosCompositionInfo.mM2mMPP->mAssignedSources) {
+                if (source == &mClientCompositionInfo) {
+                    mClientCompositionInfo.mAcquireFence = -1;
+                    break;
+                }
+            }
+        }
+
         for (int32_t i = mExynosCompositionInfo.mFirstIndex; i <= mExynosCompositionInfo.mLastIndex; i++) {
             /* break when only framebuffer target is assigned on ExynosCompositor */
             if (i == -1)

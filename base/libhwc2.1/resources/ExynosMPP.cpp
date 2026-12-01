@@ -1282,9 +1282,7 @@ int32_t ExynosMPP::setupLayer(exynos_mpp_img_info *srcImgInfo, struct exynos_ima
     }
 
     srcImgInfo->bufferHandle = srcHandle;
-    srcImgInfo->acrylicAcquireFenceFd =
-        mFenceTracer.checkFenceDebug(mAssignedDisplayInfo.displayIdentifier,
-                                     FENCE_TYPE_SRC_ACQUIRE, mFenceTracer.getM2MIPFenceType(mPhysicalType), src.acquireFenceFd);
+    srcImgInfo->acrylicAcquireFenceFd = -1;
 
     MPP_LOGD(eDebugMPP, "source configuration:");
     MPP_LOGD(eDebugMPP, "\tImageDimension[%d, %d], ImageType[%s, 0x%8x]",
@@ -1297,23 +1295,32 @@ int32_t ExynosMPP::setupLayer(exynos_mpp_img_info *srcImgInfo, struct exynos_ima
              (int)src.x, (int)src.y, (int)(src.x + src.w), (int)(src.y + src.h),
              (int)dst.x, (int)dst.y, (int)(dst.x + dst.w), (int)(dst.y + dst.h), src.transform);
 
-    srcImgInfo->mppLayer->setImageDimension(src.fullWidth, src.fullHeight);
+    if (!srcImgInfo->mppLayer->setImageDimension(src.fullWidth, src.fullHeight))
+        return -EINVAL;
 
-    if (formatDesc.halFormat == HAL_PIXEL_FORMAT_EXYNOS_YCbCr_420_SP_M_PRIV) {
-        srcImgInfo->mppLayer->setImageType(HAL_PIXEL_FORMAT_EXYNOS_YCbCr_420_SP_M, dataspace);
-    } else {
-        srcImgInfo->mppLayer->setImageType(formatDesc.halFormat, dataspace);
-    }
-
-    mFenceTracer.setFenceInfo(srcImgInfo->acrylicAcquireFenceFd,
-                              mAssignedDisplayInfo.displayIdentifier,
-                              FENCE_TYPE_SRC_ACQUIRE, mFenceTracer.getM2MIPFenceType(mPhysicalType), FENCE_TO);
+    const int imageFormat = formatDesc.halFormat == HAL_PIXEL_FORMAT_EXYNOS_YCbCr_420_SP_M_PRIV
+        ? HAL_PIXEL_FORMAT_EXYNOS_YCbCr_420_SP_M : formatDesc.halFormat;
+    if (!srcImgInfo->mppLayer->setImageType(imageFormat, dataspace))
+        return -EINVAL;
 
     if (src.layerFlags & EXYNOS_HWC_DIM_LAYER) {
-        srcImgInfo->mppLayer->setImageBuffer(src.color.a, src.color.r, src.color.g, src.color.b, 0);
+        if (!srcImgInfo->mppLayer->setImageBuffer(src.color.a, src.color.r, src.color.g, src.color.b, 0))
+            return -EINVAL;
     } else {
-        srcImgInfo->mppLayer->setImageBuffer(bufFds, bufLength, bufferNum,
-                                             srcImgInfo->acrylicAcquireFenceFd, attribute);
+        // Keep the caller's original until execution succeeds. Acrylic owns
+        // only this duplicate, including on partial setup and execution failure.
+        const auto ip = mFenceTracer.getM2MIPFenceType(mPhysicalType);
+        const auto &display = mAssignedDisplayInfo.displayIdentifier;
+        int fence = mFenceTracer.hwc_dup(src.acquireFenceFd, display,
+                                         FENCE_TYPE_SRC_ACQUIRE, ip);
+        if (src.acquireFenceFd >= 0 && fence < 0)
+            return -EMFILE;
+        fence = mFenceTracer.checkFenceDebug(display, FENCE_TYPE_SRC_ACQUIRE, ip, fence);
+        if (!srcImgInfo->mppLayer->setImageBuffer(bufFds, bufLength, bufferNum, fence, attribute)) {
+            mFenceTracer.fence_close(fence, display, FENCE_TYPE_SRC_ACQUIRE, ip);
+            return -EINVAL;
+        }
+        mFenceTracer.setFenceInfo(fence, display, FENCE_TYPE_SRC_ACQUIRE, ip, FENCE_TO);
     }
 
     if (mMaxSrcLayerNum > 1) {
@@ -1436,7 +1443,8 @@ int32_t ExynosMPP::setupDst(exynos_mpp_img_info *dstImgInfo) {
     if (mAssignedDisplayInfo.displayIdentifier.id != UINT32_MAX) {
         int32_t xres = pixel_align(mAssignedDisplayInfo.xres, getDstStrideAlignment(formatDesc.halFormat));
         int32_t yres = pixel_align(mAssignedDisplayInfo.yres, GET_M2M_DST_ALIGN(formatDesc.halFormat));
-        mAcrylicHandle->setCanvasDimension(xres, yres);
+        if (!mAcrylicHandle->setCanvasDimension(xres, yres))
+            return -EINVAL;
     }
 
     /* setup dst */
@@ -1444,29 +1452,34 @@ int32_t ExynosMPP::setupDst(exynos_mpp_img_info *dstImgInfo) {
         mCurrentTargetCompressionInfoType == COMP_TYPE_AFBC)
         attribute |= AcrylicCanvas::ATTR_COMPRESSED;
 
-    mFenceTracer.setFenceInfo(dstImgInfo->acrylicReleaseFenceFd,
-                              mAssignedDisplayInfo.displayIdentifier, FENCE_TYPE_DST_RELEASE, mFenceTracer.getM2MIPFenceType(mPhysicalType), FENCE_TO);
-
-    mAcrylicHandle->setCanvasImageType(formatDesc.halFormat, dataspace);
+    if (!mAcrylicHandle->setCanvasImageType(formatDesc.halFormat, dataspace))
+        return -EINVAL;
 
     if ((mLogicalType == MPP_LOGICAL_G2D_COMBO) &&
         (mAssignedDisplayInfo.displayIdentifier.id != UINT32_MAX) &&
         (mAssignedDisplayInfo.displayIdentifier.type == HWC_DISPLAY_VIRTUAL) &&
         (mAssignedDisplayInfo.isWFDState == (int)LLWFD)) {
-        mAcrylicHandle->setCanvasImageType(HAL_PIXEL_FORMAT_EXYNOS_YCbCr_420_SPN, dataspace);
+        if (!mAcrylicHandle->setCanvasImageType(HAL_PIXEL_FORMAT_EXYNOS_YCbCr_420_SPN, dataspace))
+            return -EINVAL;
         dstImgInfo->acrylicReleaseFenceFd = mFenceTracer.fence_close(
             dstImgInfo->acrylicReleaseFenceFd, mAssignedDisplayInfo.displayIdentifier,
             FENCE_TYPE_DST_RELEASE, mFenceTracer.getM2MIPFenceType(mPhysicalType),
             "mpp::setupDst: dst acrylicReleaseFence");
-        mAcrylicHandle->setCanvasBuffer(bufFds, bufLength, bufferNum,
-                                        dstImgInfo->acrylicReleaseFenceFd, attribute);
-        mAcrylicHandle->setCanvasOTF(attribute);
+        if (!mAcrylicHandle->setCanvasBuffer(bufFds, bufLength, bufferNum,
+                                             dstImgInfo->acrylicReleaseFenceFd, attribute) ||
+            !mAcrylicHandle->setCanvasOTF(attribute))
+            return -EINVAL;
     } else {
         dstImgInfo->acrylicReleaseFenceFd =
             mFenceTracer.checkFenceDebug(mAssignedDisplayInfo.displayIdentifier,
                                          FENCE_TYPE_DST_RELEASE, mFenceTracer.getM2MIPFenceType(mPhysicalType), dstImgInfo->acrylicReleaseFenceFd);
-        mAcrylicHandle->setCanvasBuffer(bufFds, bufLength, bufferNum,
-                                        dstImgInfo->acrylicReleaseFenceFd, attribute);
+        if (!mAcrylicHandle->setCanvasBuffer(bufFds, bufLength, bufferNum,
+                                             dstImgInfo->acrylicReleaseFenceFd, attribute))
+            return -EINVAL;
+        mFenceTracer.setFenceInfo(dstImgInfo->acrylicReleaseFenceFd,
+                                  mAssignedDisplayInfo.displayIdentifier,
+                                  FENCE_TYPE_DST_RELEASE, mFenceTracer.getM2MIPFenceType(mPhysicalType), FENCE_TO);
+        dstImgInfo->acrylicReleaseFenceFd = -1;
     }
 
     dstMetaInfo_t metaInfo = getDstMetaInfo(dataspace);
@@ -1511,11 +1524,14 @@ int32_t ExynosMPP::doPostProcessingInternal() {
         mCurrentDstBuf < 0 || mCurrentDstBuf >= NUM_MPP_DST_BUFS(mLogicalType))
         return -EINVAL;
 
-    funcReturnCallback clearMetadata([&]() {
+    funcReturnCallback clearFrameInputs([&]() {
         for (auto &src : mSrcImgs) {
-            if (src.mppLayer)
+            if (src.mppLayer) {
                 src.mppLayer->clearLayerData();
+                src.mppLayer->setFence(-1);
+            }
         }
+        mAcrylicHandle->getCanvas().setFence(-1);
     });
 
     /* setup source layers */
@@ -1581,9 +1597,13 @@ int32_t ExynosMPP::doPostProcessingInternal() {
 
     auto setAcrylFence = [&]() {
         for (auto &src : mSrcImgs) {
-            src.acrylicReleaseFenceFd = -1;
+            src.acrylicReleaseFenceFd = mFenceTracer.fence_close(
+                src.acrylicReleaseFenceFd, mAssignedDisplayInfo.displayIdentifier,
+                FENCE_TYPE_SRC_RELEASE, mFenceTracer.getM2MIPFenceType(mPhysicalType));
         }
-        mDstImgs[mCurrentDstBuf].acrylicAcquireFenceFd = -1;
+        auto &dstFence = mDstImgs[mCurrentDstBuf].acrylicAcquireFenceFd;
+        dstFence = mFenceTracer.fence_close(dstFence, mAssignedDisplayInfo.displayIdentifier,
+                                           FENCE_TYPE_DST_ACQUIRE, mFenceTracer.getM2MIPFenceType(mPhysicalType));
     };
 
     if (acrylicReturn == false) {
@@ -1593,6 +1613,14 @@ int32_t ExynosMPP::doPostProcessingInternal() {
         dumpBufInfo(dumpStr);
         ALOGD("%s", dumpStr.c_str());
         return -EPERM;
+    }
+
+    // Execution succeeded: the caller will invalidate its original fence
+    // slots. On failure they remain valid for the caller's cleanup path.
+    for (size_t i = 0; i < sourceNum; ++i) {
+        auto &fence = mAssignedSources[i]->mSrcImg.acquireFenceFd;
+        fence = mFenceTracer.fence_close(fence, mAssignedDisplayInfo.displayIdentifier,
+                                          FENCE_TYPE_SRC_ACQUIRE, mFenceTracer.getM2MIPFenceType(mPhysicalType));
     }
 
     // The no-fence build passes a null output array.
@@ -1625,6 +1653,9 @@ int32_t ExynosMPP::doPostProcessingInternal() {
         setAcrylFence();
     } else {
         for (size_t i = 0; i < sourceNum; i++) {
+            mSrcImgs[i].acrylicReleaseFenceFd = mFenceTracer.fence_close(
+                mSrcImgs[i].acrylicReleaseFenceFd, mAssignedDisplayInfo.displayIdentifier,
+                FENCE_TYPE_SRC_RELEASE, mFenceTracer.getM2MIPFenceType(mPhysicalType));
             if (mUseM2MSrcFence)
                 mSrcImgs[i].acrylicReleaseFenceFd =
                     mFenceTracer.checkFenceDebug(mAssignedDisplayInfo.displayIdentifier,
