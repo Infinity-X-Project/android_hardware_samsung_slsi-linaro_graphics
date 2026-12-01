@@ -2376,7 +2376,7 @@ int32_t ExynosDisplay::getChangedCompositionTypes(
 
         type = getLayerCompositionTypeForValidationType(i);
         if ((ret = set_out_param(mLayers[i], getLayerCompositionTypeForValidationType(i), count,
-                                 *outNumElements, outLayers, outTypes)) < 0) {
+                                 *outNumElements, outLayers, outTypes)) != HWC2_ERROR_NONE) {
             break;
         }
     }
@@ -2387,12 +2387,12 @@ int32_t ExynosDisplay::getChangedCompositionTypes(
                          i, mIgnoreLayers[i]->mCompositionType,
                          mIgnoreLayers[i]->mValidateCompositionType);
             if ((ret = set_out_param(mIgnoreLayers[i], mIgnoreLayers[i]->mValidateCompositionType,
-                                     count, *outNumElements, outLayers, outTypes)) < 0) {
+                                     count, *outNumElements, outLayers, outTypes)) != HWC2_ERROR_NONE) {
                 break;
             }
         }
     }
-    if (ret < 0) {
+    if (ret != HWC2_ERROR_NONE) {
         DISPLAY_LOGE("array size is not valid (%d, %d)", count, *outNumElements);
         String8 errString;
         errString.appendFormat("array size is not valid (%d, %d)", count, *outNumElements);
@@ -2400,8 +2400,7 @@ int32_t ExynosDisplay::getChangedCompositionTypes(
         return ret;
     }
 
-    if ((outLayers == NULL) || (outTypes == NULL))
-        *outNumElements = count;
+    *outNumElements = count;
 
     return HWC2_ERROR_NONE;
 }
@@ -2596,8 +2595,7 @@ int32_t ExynosDisplay::getDisplayRequests(
             }
         }
     }
-    if ((outLayers == NULL) || (outLayerRequests == NULL))
-        *outNumElements = requestNum;
+    *outNumElements = requestNum;
 
     return HWC2_ERROR_NONE;
 }

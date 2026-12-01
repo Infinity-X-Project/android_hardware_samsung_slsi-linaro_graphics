@@ -992,16 +992,28 @@ int32_t HalImpl::validateDisplay(int64_t display, std::vector<int64_t>* outChang
         return err;
     }
 
-    std::vector<hwc2_layer_t> hwcChangedLayers(typesCount);
-    std::vector<int32_t> hwcCompositionTypes(typesCount);
-    RET_IF_ERR(halDisplay->getChangedCompositionTypes(&typesCount, hwcChangedLayers.data(),
-                                                      hwcCompositionTypes.data()));
+    const uint32_t typesCapacity = typesCount;
+    std::vector<hwc2_layer_t> hwcChangedLayers(typesCapacity);
+    std::vector<int32_t> hwcCompositionTypes(typesCapacity);
+    RET_IF_ERR(halDisplay->getChangedCompositionTypes(&typesCount,
+                                                      typesCapacity ? hwcChangedLayers.data() : nullptr,
+                                                      typesCapacity ? hwcCompositionTypes.data() : nullptr));
+    if (typesCount > typesCapacity)
+        return HWC2_ERROR_BAD_PARAMETER;
+    hwcChangedLayers.resize(typesCount);
+    hwcCompositionTypes.resize(typesCount);
 
-    int32_t displayReqs;
-    std::vector<hwc2_layer_t> hwcRequestedLayers(reqsCount);
-    outRequestMasks->resize(reqsCount);
+    int32_t displayReqs = 0;
+    const uint32_t reqsCapacity = reqsCount;
+    std::vector<hwc2_layer_t> hwcRequestedLayers(reqsCapacity);
+    outRequestMasks->resize(reqsCapacity);
     RET_IF_ERR(halDisplay->getDisplayRequests(&displayReqs, &reqsCount,
-                                              hwcRequestedLayers.data(), outRequestMasks->data()));
+                                              reqsCapacity ? hwcRequestedLayers.data() : nullptr,
+                                              reqsCapacity ? outRequestMasks->data() : nullptr));
+    if (reqsCount > reqsCapacity)
+        return HWC2_ERROR_BAD_PARAMETER;
+    hwcRequestedLayers.resize(reqsCount);
+    outRequestMasks->resize(reqsCount);
 
     h2a::translate(hwcChangedLayers, *outChangedLayers);
     h2a::translate(hwcCompositionTypes, *outCompositionTypes);
