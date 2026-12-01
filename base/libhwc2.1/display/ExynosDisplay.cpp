@@ -5684,9 +5684,9 @@ void ExynosDisplay::handleVsync(uint64_t timestamp) {
     }
 
     if (mDisplayId == getDisplayId(HWC_DISPLAY_PRIMARY, 0)) {
-        hwc2_vsync_period_t curPeriod;
-        getDisplayVsyncPeriodInternal(&curPeriod);
-        ATRACE_INT("fps", std::chrono::nanoseconds(1s).count() / curPeriod);
+        hwc2_vsync_period_t curPeriod = 0;
+        if (getDisplayVsyncPeriodInternal(&curPeriod) == HWC2_ERROR_NONE && curPeriod > 0)
+            ATRACE_INT("fps", std::chrono::nanoseconds(1s).count() / curPeriod);
     }
 
     if (!mVsyncCallback.getVSyncEnabled()) {
