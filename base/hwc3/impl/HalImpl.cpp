@@ -255,8 +255,12 @@ int32_t HalImpl::getColorModes(int64_t display, std::vector<ColorMode>* outModes
     uint32_t count = 0;
     RET_IF_ERR(mDevice->getColorModes(halDisplay, &count, nullptr));
 
-    std::vector<int32_t> hwcModes(count);
-    RET_IF_ERR(mDevice->getColorModes(halDisplay, &count, hwcModes.data()));
+    const uint32_t capacity = count;
+    std::vector<int32_t> hwcModes(capacity);
+    RET_IF_ERR(mDevice->getColorModes(halDisplay, &count, capacity ? hwcModes.data() : nullptr));
+    if (count > capacity)
+        return HWC2_ERROR_BAD_PARAMETER;
+    hwcModes.resize(count);
 
     h2a::translate(hwcModes, *outModes);
     return HWC2_ERROR_NONE;
@@ -286,11 +290,7 @@ int32_t HalImpl::getDisplayAttribute(int64_t display, int32_t config,
     a2h::translate(config, hwcConfig);
     a2h::translate(attribute, hwcAttr);
 
-    auto err = halDisplay->getDisplayAttribute(hwcConfig, hwcAttr, outValue);
-    if (err != HWC2_ERROR_NONE && *outValue == -1) {
-        return HWC2_ERROR_BAD_PARAMETER;
-    }
-    return HWC2_ERROR_NONE;
+    return halDisplay->getDisplayAttribute(hwcConfig, hwcAttr, outValue);
 }
 
 int32_t HalImpl::getDisplayBrightnessSupport(int64_t display, bool* outSupport) {
@@ -308,8 +308,12 @@ int32_t HalImpl::getDisplayCapabilities(int64_t display,
     uint32_t count = 0;
     RET_IF_ERR(halDisplay->getDisplayCapabilities(&count, nullptr));
 
-    std::vector<uint32_t> hwcCaps(count);
-    RET_IF_ERR(halDisplay->getDisplayCapabilities(&count, hwcCaps.data()));
+    const uint32_t capacity = count;
+    std::vector<uint32_t> hwcCaps(capacity);
+    RET_IF_ERR(halDisplay->getDisplayCapabilities(&count, capacity ? hwcCaps.data() : nullptr));
+    if (count > capacity)
+        return HWC2_ERROR_BAD_PARAMETER;
+    hwcCaps.resize(count);
 
     h2a::translate(hwcCaps, *caps);
     return HWC2_ERROR_NONE;
@@ -322,8 +326,12 @@ int32_t HalImpl::getDisplayConfigs(int64_t display, std::vector<int32_t>* config
     uint32_t count = 0;
     RET_IF_ERR(halDisplay->getDisplayConfigs(&count, nullptr));
 
-    std::vector<hwc2_config_t> hwcConfigs(count);
-    RET_IF_ERR(halDisplay->getDisplayConfigs(&count, hwcConfigs.data()));
+    const uint32_t capacity = count;
+    std::vector<hwc2_config_t> hwcConfigs(capacity);
+    RET_IF_ERR(halDisplay->getDisplayConfigs(&count, capacity ? hwcConfigs.data() : nullptr));
+    if (count > capacity)
+        return HWC2_ERROR_BAD_PARAMETER;
+    hwcConfigs.resize(count);
 
     h2a::translate(hwcConfigs, *configs);
     return HWC2_ERROR_NONE;
@@ -531,8 +539,12 @@ int32_t HalImpl::getRenderIntents(int64_t display, ColorMode mode,
     a2h::translate(mode, hwcMode);
     RET_IF_ERR(halDisplay->getRenderIntents(hwcMode, &count, nullptr));
 
-    std::vector<int32_t> hwcIntents(count);
-    RET_IF_ERR(halDisplay->getRenderIntents(hwcMode, &count, hwcIntents.data()));
+    const uint32_t capacity = count;
+    std::vector<int32_t> hwcIntents(capacity);
+    RET_IF_ERR(halDisplay->getRenderIntents(hwcMode, &count, capacity ? hwcIntents.data() : nullptr));
+    if (count > capacity)
+        return HWC2_ERROR_BAD_PARAMETER;
+    hwcIntents.resize(count);
 
     h2a::translate(hwcIntents, *intents);
     return HWC2_ERROR_NONE;
@@ -545,8 +557,12 @@ int32_t HalImpl::getSupportedContentTypes(int64_t display, std::vector<ContentTy
     uint32_t count = 0;
     RET_IF_ERR(halDisplay->getSupportedContentTypes(&count, nullptr));
 
-    std::vector<uint32_t> hwcTypes(count);
-    RET_IF_ERR(halDisplay->getSupportedContentTypes(&count, hwcTypes.data()));
+    const uint32_t capacity = count;
+    std::vector<uint32_t> hwcTypes(capacity);
+    RET_IF_ERR(halDisplay->getSupportedContentTypes(&count, capacity ? hwcTypes.data() : nullptr));
+    if (count > capacity)
+        return HWC2_ERROR_BAD_PARAMETER;
+    hwcTypes.resize(count);
 
     h2a::translate(hwcTypes, *types);
     return HWC2_ERROR_NONE;
