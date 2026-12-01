@@ -887,6 +887,8 @@ int32_t ExynosDisplayFbInterface::getRenderIntents(int32_t mode, uint32_t *outNu
     intents_num_info.color_mode = mode;
     int32_t ret = 0;
     if ((ret = ioctl(mDisplayFd, EXYNOS_GET_RENDER_INTENTS_NUM, &intents_num_info)) < 0) {
+        if (outIntents != NULL && *outNumIntents < 1)
+            return HWC2_ERROR_BAD_PARAMETER;
         *outNumIntents = 1;
 
         ALOGI("%s:: is not supported", __func__);

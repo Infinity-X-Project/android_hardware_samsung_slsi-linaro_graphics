@@ -547,9 +547,14 @@ int32_t ExynosExternalDisplay::getHdrCapabilities(uint32_t *outNumTypes,
     int32_t ret = ExynosDisplay::getHdrCapabilities(outNumTypes, outTypes,
                                                     outMaxLuminance, outMaxAverageLuminance, outMinLuminance);
 
+    if (ret != HWC2_ERROR_NONE)
+        return ret;
     if (outTypes == NULL) {
         *outNumTypes = 2;
     } else {
+        if (*outNumTypes < 2)
+            return HWC2_ERROR_BAD_PARAMETER;
+        *outNumTypes = 2;
         outTypes[0] = HAL_HDR_HDR10;
         outTypes[1] = HAL_HDR_HLG;
         ALOGI("%s: outNumTypes(%u), maxLuminance(%f), maxAverageLuminance(%f), minLuminance(%f)",

@@ -2439,6 +2439,9 @@ int32_t ExynosDisplay::getColorModes(
             }
             *outNumModes = mDisplayColorModes.size();
         } else {
+            if (*outNumModes < mDisplayColorModes.size())
+                return HWC2_ERROR_BAD_PARAMETER;
+            *outNumModes = mDisplayColorModes.size();
             uint32_t index = 0;
             for (auto mode : mDisplayColorModes) {
                 outModes[index++] = mode.second.modeId;
@@ -2450,10 +2453,12 @@ int32_t ExynosDisplay::getColorModes(
     }
 #endif
     if (canProcessWCG == false) {
-        if (outModes == NULL)
-            *outNumModes = 1;
-        else
+        if (outModes != NULL) {
+            if (*outNumModes < 1)
+                return HWC2_ERROR_BAD_PARAMETER;
             outModes[0] = HAL_COLOR_MODE_NATIVE;
+        }
+        *outNumModes = 1;
         return HWC2_ERROR_NONE;
     }
     return mDisplayInterface->getColorModes(outNumModes, outModes);
@@ -3265,8 +3270,12 @@ int32_t ExynosDisplay::getRenderIntents(int32_t mode, uint32_t *outNumIntents,
             mDisplayRenderIntents[mode] = list;
             *outNumIntents = list.size();
         } else {
-            for (int32_t i = 0; i < *outNumIntents; i++) {
-                DisplayRenderIntent cur = mDisplayRenderIntents[mode].at(i);
+            const auto it = mDisplayRenderIntents.find(mode);
+            if (it == mDisplayRenderIntents.end() || *outNumIntents < it->second.size())
+                return HWC2_ERROR_BAD_PARAMETER;
+            *outNumIntents = it->second.size();
+            for (uint32_t i = 0; i < *outNumIntents; i++) {
+                DisplayRenderIntent cur = it->second[i];
                 outIntents[i] = cur.intentId;
                 ALOGI("%s:: Supported renderIntents [%u] (%s)", __func__,
                       cur.intentId, cur.intentName.c_str());
