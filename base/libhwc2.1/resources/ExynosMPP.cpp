@@ -198,9 +198,6 @@ ExynosMPP::ExynosMPP(uint32_t physicalType, uint32_t logicalType, const char *na
     mAssignedSources.clear();
     resetUsedCapacity();
 
-    mResourceManageThread.mRunning = true;
-    mResourceManageThread.run();
-
     mPrevFrameInfo.reset();
 
     for (uint32_t i = 0; i < NUM_MPP_SRC_BUFS; i++) {
@@ -214,9 +211,11 @@ ExynosMPP::ExynosMPP(uint32_t physicalType, uint32_t logicalType, const char *na
         mPreAssignDisplayList[i] = (preAssignInfo >> (DISPLAY_MODE_MASK_LEN * i)) & DISPLAY_MODE_MASK_BIT;
     }
     mPreAssignedCapacity = (float)0.0f;
+    mResourceManageThread.run();
 }
 
 ExynosMPP::~ExynosMPP() {
+    mResourceManageThread.stop();
     for (uint32_t i = 0; i < NUM_MPP_SRC_BUFS; i++) {
         if (mSrcImgs[i].mppLayer != NULL) {
             delete mSrcImgs[i].mppLayer;
@@ -238,14 +237,22 @@ ExynosMPP::ResourceManageThread::ResourceManageThread(ExynosMPP *exynosMPP)
 }
 
 ExynosMPP::ResourceManageThread::~ResourceManageThread() {
-    mRunning = false;
-    mCondition.signal();
-    if (mThread.joinable()) {
-        mThread.join();
+    stop();
+}
+
+void ExynosMPP::ResourceManageThread::stop() {
+    {
+        Mutex::Autolock lock(mMutex);
+        mRunning = false;
+        mCondition.signal();
     }
+    if (mThread.joinable())
+        mThread.join();
 }
 
 void ExynosMPP::ResourceManageThread::run() {
+    Mutex::Autolock lock(mMutex);
+    mRunning = true;
     mThread = std::thread(&ResourceManageThread::threadLoop, this);
 }
 
@@ -774,13 +781,15 @@ void ExynosMPP::ResourceManageThread::threadLoop() {
         return;
 
     ALOGI("%s threadLoop is started", mExynosMPP->mName.c_str());
-    while (mRunning) {
+    while (true) {
         Mutex::Autolock lock(mMutex);
         while ((mFreedBuffers.size() == 0) &&
                (mStateFences.size() == 0) &&
                (mRunning == true)) {
             mCondition.wait(mMutex);
         }
+        if (!mRunning && mFreedBuffers.size() == 0 && mStateFences.size() == 0)
+            break;
 
         if ((mExynosMPP->mHWState == MPP_HW_STATE_RUNNING) &&
             (mStateFences.size() != 0)) {

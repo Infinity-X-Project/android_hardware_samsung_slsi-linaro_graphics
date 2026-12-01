@@ -483,11 +483,13 @@ class ExynosMPP {
         Mutex mMutex;
         String8 mName;
 
-      public:
         bool mRunning;
+
+      public:
         ResourceManageThread(ExynosMPP *exynosMPP);
         ~ResourceManageThread();
         void run();
+        void stop();
         void addFreedBuffer(exynos_mpp_img_info freedBuffer);
         void addStateFence(int fence);
     };
