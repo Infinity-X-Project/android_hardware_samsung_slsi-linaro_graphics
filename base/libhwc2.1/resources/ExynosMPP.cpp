@@ -989,13 +989,23 @@ int32_t ExynosMPP::allocOutBuf(uint32_t w, uint32_t h, uint32_t format, uint64_t
  */
 int32_t ExynosMPP::setOutBuf(buffer_handle_t outbuf, int32_t fence,
                              DisplayInfo &display) {
-    mDstImgs[mCurrentDstBuf].bufferHandle = NULL;
-    if (outbuf != NULL) {
-        mDstImgs[mCurrentDstBuf].bufferHandle = outbuf;
-        mDstImgs[mCurrentDstBuf].format =
-            ExynosGraphicBufferMeta::get_format(mDstImgs[mCurrentDstBuf].bufferHandle);
+    if (mAllocOutBufFlag || !outbuf || mCurrentDstBuf < 0 ||
+        mCurrentDstBuf >= NUM_MPP_DST_BUFS(mLogicalType)) {
+        mFenceTracer.fence_close(fence, display.displayIdentifier,
+                                 FENCE_TYPE_DST_RELEASE, FENCE_IP_ALL);
+        return -EINVAL;
     }
-    setDstReleaseFence(fence, display);
+
+    // The supplied fence protects this output buffer, not the previous slot.
+    auto &dst = mDstImgs[mCurrentDstBuf];
+    dst.acrylicReleaseFenceFd = mFenceTracer.fence_close(
+        dst.acrylicReleaseFenceFd, display.displayIdentifier,
+        FENCE_TYPE_DST_RELEASE, FENCE_IP_ALL);
+    dst.bufferHandle = outbuf;
+    dst.format = ExynosGraphicBufferMeta::get_format(outbuf);
+    dst.acrylicReleaseFenceFd = mFenceTracer.checkFenceDebug(
+        display.displayIdentifier, FENCE_TYPE_DST_RELEASE,
+        mFenceTracer.getM2MIPFenceType(mPhysicalType), fence);
     return NO_ERROR;
 }
 

@@ -243,6 +243,12 @@ int32_t ExynosVirtualDisplay::setOutputBuffer(
     if (releaseFence >= 0 && newFence < 0)
         return HWC2_ERROR_NO_RESOURCES;
 
+    if (!mUseDpu && mExynosCompositionInfo.mM2mMPP != NULL) {
+        // setOutBuf consumes the duplicated fence on success and failure.
+        if (mExynosCompositionInfo.mM2mMPP->setOutBuf(buffer, newFence, mDisplayInfo) != NO_ERROR)
+            return HWC2_ERROR_BAD_PARAMETER;
+    }
+
     mOutputBuffer = buffer;
     if (mOutputBufferReleaseFenceFd >= 0) {
         mOutputBufferReleaseFenceFd = mFenceTracer.fence_close(
@@ -251,13 +257,8 @@ int32_t ExynosVirtualDisplay::setOutputBuffer(
             "ExynosVirtualDisplay::setOutputBuffer: standalone writeback rel_fence");
     }
 
-    mOutputBufferReleaseFenceFd = newFence;
-
-    if (!mUseDpu && mExynosCompositionInfo.mM2mMPP != NULL) {
-        mExynosCompositionInfo.mM2mMPP->setOutBuf(mOutputBuffer,
-                                                  mOutputBufferReleaseFenceFd, mDisplayInfo);
-        mOutputBufferReleaseFenceFd = -1;
-    }
+    mOutputBufferReleaseFenceFd = (!mUseDpu && mExynosCompositionInfo.mM2mMPP != NULL)
+        ? -1 : newFence;
 
     DISPLAY_LOGD(eDebugVirtualDisplay, "setOutputBuffer(), mOutputBufferReleaseFenceFd %d", mOutputBufferReleaseFenceFd);
     return HWC2_ERROR_NONE;
