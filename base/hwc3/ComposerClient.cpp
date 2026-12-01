@@ -55,11 +55,16 @@ ComposerClient::~ComposerClient() {
 ndk::ScopedAStatus ComposerClient::createLayer(int64_t display, int32_t bufferSlotCount,
                                                int64_t* layer) {
     DEBUG_DISPLAY_FUNC(display);
+    if (bufferSlotCount < 0)
+        return TO_BINDER_STATUS(HWC2_ERROR_BAD_PARAMETER);
     auto err = mHal->createLayer(display, layer);
     if (!err) {
         err = mResources->addLayer(display, *layer, bufferSlotCount);
         if (err) {
-            layer = 0;
+            const auto rollbackError = mHal->destroyLayer(display, *layer);
+            if (rollbackError)
+                LOG(ERROR) << "failed to roll back layer creation: " << rollbackError;
+            *layer = 0;
         }
     }
     return TO_BINDER_STATUS(err);
@@ -70,9 +75,17 @@ ndk::ScopedAStatus ComposerClient::createVirtualDisplay(int32_t width, int32_t h
                                                         int32_t outputBufferSlotCount,
                                                         VirtualDisplay* display) {
     DEBUG_FUNC();
+    if (width <= 0 || height <= 0 || outputBufferSlotCount < 0)
+        return TO_BINDER_STATUS(HWC2_ERROR_BAD_PARAMETER);
     auto err = mHal->createVirtualDisplay(width, height, formatHint, display);
     if (!err) {
         err = mResources->addVirtualDisplay(display->display, outputBufferSlotCount);
+        if (err) {
+            const auto rollbackError = mHal->destroyVirtualDisplay(display->display);
+            if (rollbackError)
+                LOG(ERROR) << "failed to roll back virtual display creation: " << rollbackError;
+            *display = {};
+        }
     }
     return TO_BINDER_STATUS(err);
 }
@@ -378,6 +391,8 @@ ndk::ScopedAStatus ComposerClient::setAutoLowLatencyMode(int64_t display, bool o
 
 ndk::ScopedAStatus ComposerClient::setClientTargetSlotCount(int64_t display, int32_t count) {
     DEBUG_DISPLAY_FUNC(display);
+    if (count < 0)
+        return TO_BINDER_STATUS(HWC2_ERROR_BAD_PARAMETER);
     auto err = mResources->setDisplayClientTargetCacheSize(display, count);
     return TO_BINDER_STATUS(err);
 }
