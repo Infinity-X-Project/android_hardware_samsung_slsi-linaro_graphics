@@ -643,7 +643,7 @@ int32_t ExynosDisplayFbInterface::clearDisplay() {
         HWC_LOGE(mDisplayIdentifier, "ioctl S3CFB_WIN_CONFIG failed to clear screen: %s",
                  strerror(errno));
 
-    if (win_data.present_fence > 0)
+    if (win_data.present_fence >= 0)
         mFenceTracer.fence_close(win_data.present_fence,
                                  mDisplayIdentifier, FENCE_TYPE_PRESENT, FENCE_IP_DPP,
                                  "FbInterface::clearDisplay: present_fence");
