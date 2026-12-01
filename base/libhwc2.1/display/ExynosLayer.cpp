@@ -90,6 +90,8 @@ ExynosLayer::~ExynosLayer() {
         }
     }
 
+    resetAssignedResource();
+
     if (mMetaParcel != NULL) {
         munmap(mMetaParcel, sizeof(ExynosVideoMeta));
         mMetaParcel = NULL;

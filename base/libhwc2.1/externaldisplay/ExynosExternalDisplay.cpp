@@ -78,9 +78,7 @@ int ExynosExternalDisplay::openExternalDisplay() {
     mActiveConfig = 0;
     mPlugState = true;
 
-    if (mLayers.size() != 0) {
-        mLayers.clear();
-    }
+    destroyLayers();
 
     DISPLAY_LOGD(eDebugExternalDisplay, "open fd for External Display(%d)", ret);
 

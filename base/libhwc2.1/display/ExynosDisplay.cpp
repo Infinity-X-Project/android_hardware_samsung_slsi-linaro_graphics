@@ -478,15 +478,18 @@ int32_t ExynosDisplay::destroyLayer(hwc2_layer_t outLayer,
  * @return void
  */
 void ExynosDisplay::destroyLayers() {
+    Mutex::Autolock lock(mDRMutex);
     for (uint32_t index = 0; index < mLayers.size();) {
         ExynosLayer *layer = mLayers[index];
         mLayers.removeAt(index);
+        mDisplayInterface->onLayerDestroyed(reinterpret_cast<hwc2_layer_t>(layer));
         delete layer;
     }
 
     for (auto it = mIgnoreLayers.begin(); it != mIgnoreLayers.end();) {
         ExynosLayer *layer = *it;
         it = mIgnoreLayers.erase(it);
+        mDisplayInterface->onLayerDestroyed(reinterpret_cast<hwc2_layer_t>(layer));
         delete layer;
      }
 }
