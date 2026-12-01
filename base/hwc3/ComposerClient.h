@@ -17,6 +17,7 @@
 #pragma once
 
 #include <aidl/android/hardware/graphics/composer3/BnComposerClient.h>
+#include <atomic>
 #include <memory>
 #include <utils/Mutex.h>
 
@@ -155,6 +156,7 @@ private:
     std::unique_ptr<IResourceManager> mResources;
     std::function<void()> mOnClientDestroyed;
     std::unique_ptr<HalEventCallback> mHalEventCallback;
+    std::atomic<bool> mCallbackRegistered{false};
 };
 
 } // namespace aidl::android::hardware::graphics::composer3::impl

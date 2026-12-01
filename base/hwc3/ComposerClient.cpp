@@ -41,8 +41,10 @@ ComposerClient::~ComposerClient() {
     DEBUG_FUNC();
     LOG(DEBUG) << "destroying composer client";
 
-    mHal->unregisterEventCallback();
-    destroyResources();
+    if (mHalEventCallback)
+        mHal->unregisterEventCallback();
+    if (mResources)
+        destroyResources();
 
     if (mOnClientDestroyed) {
         mOnClientDestroyed();
@@ -330,7 +332,11 @@ ndk::ScopedAStatus ComposerClient::getDisplayDecorationSupport(int64_t __unused 
 ndk::ScopedAStatus ComposerClient::registerCallback(
         const std::shared_ptr<IComposerCallback>& callback) {
     DEBUG_FUNC();
-    // no locking as we require this function to be called only once
+    if (!callback)
+        return TO_BINDER_STATUS(HWC2_ERROR_BAD_PARAMETER);
+    bool expected = false;
+    if (!mCallbackRegistered.compare_exchange_strong(expected, true))
+        return TO_BINDER_STATUS(HWC2_ERROR_BAD_PARAMETER);
     mHalEventCallback = std::make_unique<HalEventCallback>(mHal, mResources.get(), callback);
     mHal->registerEventCallback(mHalEventCallback.get());
     return ndk::ScopedAStatus::ok();

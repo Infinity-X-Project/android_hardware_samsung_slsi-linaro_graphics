@@ -166,7 +166,7 @@ private:
     int32_t getHalLayer(int64_t display, int64_t layer, ExynosLayer*& halLayer);
 
     std::unique_ptr<ExynosDevice> mDevice;
-    EventCallback* mEventCallback;
+    EventCallback* mEventCallback = nullptr;
     std::unordered_set<Capability> mCaps;
 };
 
