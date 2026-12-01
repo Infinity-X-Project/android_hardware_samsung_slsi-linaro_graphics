@@ -625,14 +625,26 @@ void ComposerClient::destroyResources() {
             std::vector<int64_t> requestedLayers;
             std::vector<int32_t> requestMasks;
             ClientTargetProperty clientTargetProperty;
-            mHal->validateDisplay(display, &changedLayers, &compositionTypes, &displayRequestMask,
-                                  &requestedLayers, &requestMasks, &clientTargetProperty);
-            mHal->acceptDisplayChanges(display);
+            const auto validationError = mHal->validateDisplay(
+                    display, &changedLayers, &compositionTypes, &displayRequestMask,
+                    &requestedLayers, &requestMasks, &clientTargetProperty);
+            if (validationError != HWC2_ERROR_NONE && validationError != HWC2_ERROR_HAS_CHANGES) {
+                LOG(ERROR) << "final display validation failed: " << validationError;
+                return;
+            }
+            const auto acceptError = mHal->acceptDisplayChanges(display);
+            if (acceptError) {
+                LOG(ERROR) << "final display acceptance failed: " << acceptError;
+                return;
+            }
 
             ndk::ScopedFileDescriptor presentFence;
             std::vector<int64_t> releasedLayers;
             std::vector<ndk::ScopedFileDescriptor> releaseFences;
-            mHal->presentDisplay(display, presentFence, &releasedLayers, &releaseFences);
+            const auto presentError = mHal->presentDisplay(
+                    display, presentFence, &releasedLayers, &releaseFences);
+            if (presentError)
+                LOG(ERROR) << "final display presentation failed: " << presentError;
         }
     });
     mResources.reset();
