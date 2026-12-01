@@ -1005,6 +1005,9 @@ int32_t ExynosMPP::setOutBuf(buffer_handle_t outbuf, int32_t fence,
         return -EINVAL;
     }
 
+    if (mAssignedDisplayInfo.displayIdentifier.id == UINT32_MAX)
+        mAssignedDisplayInfo = display;
+
     // The supplied fence protects this output buffer, not the previous slot.
     auto &dst = mDstImgs[mCurrentDstBuf];
     dst.acrylicReleaseFenceFd = mFenceTracer.fence_close(
@@ -1293,6 +1296,13 @@ int32_t ExynosMPP::setupLayer(exynos_mpp_img_info *srcImgInfo, struct exynos_ima
     srcImgInfo->bufferHandle = srcHandle;
     srcImgInfo->acrylicAcquireFenceFd = -1;
 
+    if (src.x > INT32_MAX || src.y > INT32_MAX ||
+        src.w > INT32_MAX - src.x || src.h > INT32_MAX - src.y ||
+        dst.x > INT32_MAX || dst.y > INT32_MAX ||
+        dst.w > INT32_MAX - dst.x || dst.h > INT32_MAX - dst.y ||
+        !(src.planeAlpha >= 0.0f && src.planeAlpha <= 1.0f))
+        return -EINVAL;
+
     MPP_LOGD(eDebugMPP, "source configuration:");
     MPP_LOGD(eDebugMPP, "\tImageDimension[%d, %d], ImageType[%s, 0x%8x]",
              src.fullWidth, src.fullHeight,
@@ -1332,25 +1342,20 @@ int32_t ExynosMPP::setupLayer(exynos_mpp_img_info *srcImgInfo, struct exynos_ima
         mFenceTracer.setFenceInfo(fence, display, FENCE_TYPE_SRC_ACQUIRE, ip, FENCE_TO);
     }
 
-    if (mMaxSrcLayerNum > 1) {
-        srcImgInfo->mppLayer->setCompositMode(src.blending, (uint8_t)(255 * src.planeAlpha), src.zOrder);
-    } else {
-        srcImgInfo->mppLayer->setCompositMode(src.blending, 255, src.zOrder);
-    }
+    const uint8_t alpha = mMaxSrcLayerNum > 1 ? static_cast<uint8_t>(255 * src.planeAlpha) : 255;
+    if (!srcImgInfo->mppLayer->setCompositMode(src.blending, alpha, src.zOrder))
+        return -EINVAL;
 
     hwc_rect_t src_rect = {(int)src.x, (int)src.y, (int)(src.x + src.w), (int)(src.y + src.h)};
     hwc_rect_t dst_rect = {(int)dst.x, (int)dst.y, (int)(dst.x + dst.w), (int)(dst.y + dst.h)};
 
-    if ((mAssignedDisplayInfo.displayIdentifier.id != UINT32_MAX) &&
-        ((mAssignedDisplayInfo.displayIdentifier.type == HWC_DISPLAY_VIRTUAL) ||
-         (mAssignedDisplayInfo.displayIdentifier.type == HWC_DISPLAY_EXTERNAL)))
-        srcImgInfo->mppLayer->setCompositArea(src_rect, dst_rect, src.transform, AcrylicLayer::ATTR_NORESAMPLING);
-    else {
-        if (src.exynosFormat.isYUV())
-            srcImgInfo->mppLayer->setCompositArea(src_rect, dst_rect, src.transform, AcrylicLayer::ATTR_NORESAMPLING);
-        else
-            srcImgInfo->mppLayer->setCompositArea(src_rect, dst_rect, src.transform);
-    }
+    const bool noResampling = src.exynosFormat.isYUV() ||
+        ((mAssignedDisplayInfo.displayIdentifier.id != UINT32_MAX) &&
+         ((mAssignedDisplayInfo.displayIdentifier.type == HWC_DISPLAY_VIRTUAL) ||
+          (mAssignedDisplayInfo.displayIdentifier.type == HWC_DISPLAY_EXTERNAL)));
+    if (!srcImgInfo->mppLayer->setCompositArea(src_rect, dst_rect, src.transform,
+            noResampling ? AcrylicLayer::ATTR_NORESAMPLING : 0))
+        return -EINVAL;
 
     srcImgInfo->acrylicAcquireFenceFd = -1;
     srcImgInfo->format = formatDesc.halFormat;
@@ -1875,7 +1880,7 @@ int32_t ExynosMPP::resetSrcReleaseFence() {
 }
 
 int32_t ExynosMPP::getDstImageInfo(exynos_image *img) {
-    if (!img || mAssignedSources.size() == 0)
+    if (!img || (mMaxSrcLayerNum <= 1 && mAssignedSources.size() == 0))
         return -EINVAL;
     if ((mCurrentDstBuf < 0) || (mCurrentDstBuf >= NUM_MPP_DST_BUFS(mLogicalType)) ||
         (mAssignedDisplayInfo.displayIdentifier.id == UINT32_MAX)) {
