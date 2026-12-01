@@ -152,13 +152,16 @@ bool AcrylicCanvas::setImageBuffer(int fd[MAX_HW2D_PLANES], size_t len[MAX_HW2D_
     const HW2DCapability &cap = getCompositor()->getCapabilities();
     unsigned long alignmask = static_cast<unsigned long>(cap.supportedBaseAlign()) - 1;
 
-    if (num_buffers > MAX_HW2D_PLANES) {
+    if (num_buffers <= 0 || num_buffers > MAX_HW2D_PLANES) {
         ALOGE("Too many buffers %d are set passed to setImageBuffer(dmabuf)", num_buffers);
         return false;
     }
 
+    if (!fd || !len || !offset)
+        return false;
+
     for (int i = 0; i < num_buffers; i++) {
-        if ((offset[i] < 0) || (static_cast<size_t>(offset[i]) >= len[i])) {
+        if (fd[i] < 0 || (offset[i] < 0) || (static_cast<size_t>(offset[i]) >= len[i])) {
             ALOGE("Too large offset %ld for length %zu of buffer[%d]", offset[i], len[i], i);
             return false;
         }
@@ -209,13 +212,16 @@ bool AcrylicCanvas::setImageBuffer(void *addr[MAX_HW2D_PLANES], size_t len[MAX_H
     const HW2DCapability &cap = getCompositor()->getCapabilities();
     unsigned long alignmask = static_cast<unsigned long>(cap.supportedBaseAlign()) - 1;
 
-    if (num_buffers > MAX_HW2D_PLANES) {
+    if (num_buffers <= 0 || num_buffers > MAX_HW2D_PLANES) {
         ALOGE("Too many buffers %d are set passed to setImageBuffer(userptr)", num_buffers);
         return false;
     }
 
+    if (!addr || !len)
+        return false;
+
     for (int i = 0; i < num_buffers; i++) {
-        if ((reinterpret_cast<unsigned long>(addr[i]) & alignmask) != 0) {
+        if (!addr[i] || !len[i] || (reinterpret_cast<unsigned long>(addr[i]) & alignmask) != 0) {
             ALOGE("Alignment of address %p of buffer[%d] violates the alignment of %#lx",
                     addr[i], i, alignmask + 1);
             return false;
@@ -312,6 +318,9 @@ bool AcrylicCanvas::setImageType(uint32_t fmt, int dataspace)
 
 void AcrylicCanvas::setFence(int fence)
 {
+    if (mFence == fence)
+        return;
+
     if (mFence >= 0)
         close(mFence);
 
