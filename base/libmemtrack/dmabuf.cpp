@@ -64,16 +64,16 @@ struct dmabuf_trace_memory {
 const char DMABUF_TRACE_PATH[] = "/dev/dmabuf_trace";
 static int dmabuf_gki_footprint(struct memtrack_record *records, pid_t pid, int type, int count)
 {
-    struct dmabuf_trace_memory data;
+    struct dmabuf_trace_memory data = {};
 
     struct LocalSweeper {
         int fd;
         uint32_t *flags;
         uint32_t *size_in_bytes;
 
-        LocalSweeper() : fd(0), flags(nullptr), size_in_bytes(nullptr) { }
+        LocalSweeper() : fd(-1), flags(nullptr), size_in_bytes(nullptr) { }
         ~LocalSweeper() {
-            if (fd)
+            if (fd >= 0)
                 close(fd);
 
             if (flags)

@@ -62,7 +62,7 @@ static uint32_t sgpu_available_flags[] = {
 
 const char DMABUF_TRACE_PATH[] = "/dev/dmabuf_trace";
 static void getDmaBufMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
-    struct dmabuf_trace_memory data;
+    struct dmabuf_trace_memory data = {};
     unsigned int count = ARRAY_SIZE(available_flags);
 
     struct LocalSweeper {
@@ -70,9 +70,9 @@ static void getDmaBufMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
         uint32_t *flags;
         uint32_t *size_in_bytes;
 
-        LocalSweeper() : fd(0), flags(nullptr), size_in_bytes(nullptr) { }
+        LocalSweeper() : fd(-1), flags(nullptr), size_in_bytes(nullptr) { }
         ~LocalSweeper() {
-            if (fd)
+            if (fd >= 0)
                 close(fd);
 
             if (flags)
@@ -112,7 +112,7 @@ static void getDmaBufMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
     for (size_t i = 0; i < count; i++) {
         MemtrackRecord record = {
             .flags = static_cast<int32_t>(data.flags[i]),
-            .sizeInBytes = static_cast<long>(data.size_in_bytes[i]),
+            .sizeInBytes = static_cast<int64_t>(data.size_in_bytes[i]),
         };
         _aidl_return->emplace_back(record);
     }
