@@ -15,6 +15,10 @@
  */
 
 #include <fcntl.h>
+#include <cerrno>
+#include <cstdint>
+#include <climits>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <stdlib.h>
@@ -118,60 +122,66 @@ static void getDmaBufMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
     }
 }
 
+// Strict decimal parsing: sysfs values must fit the AIDL int64 byte count.
+static bool parseGpuBytes(const std::string& token, uint64_t max, uint64_t* out) {
+    if (token.empty()) return false;
+    uint64_t value = 0;
+    for (char ch : token) {
+        if (ch < '0' || ch > '9') return false;
+        unsigned digit = static_cast<unsigned>(ch - '0');
+        if (value > max / 10 || (value == max / 10 && digit > max % 10))
+            return false;
+        value = value * 10 + digit;
+    }
+    *out = value;
+    return true;
+}
+
+static bool parseGpuLine(const char* line, pid_t pid, uint64_t* bytes, bool* matched) {
+    std::istringstream row(line);
+    std::string tag, owner, size, trailing;
+    uint64_t parsedPid, parsedSize;
+    *matched = false;
+    if (!(row >> tag) || tag != "pid:") return true;
+    if (!(row >> owner >> size) || (row >> trailing) ||
+        !parseGpuBytes(owner, INT_MAX, &parsedPid) ||
+        !parseGpuBytes(size, INT64_MAX, &parsedSize)) return false;
+    if (parsedPid == static_cast<uint64_t>(pid)) {
+        *matched = true;
+        *bytes = parsedSize;
+    }
+    return true;
+}
+
 static void getGpuMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
-    size_t allocated_records = ARRAY_SIZE(sgpu_available_flags);
-    FILE *fp;
-    char line[1024] = {0, }, mem_type[16] = {0, };
-    int r, cur_pid;
-    size_t mem_size = 0;
-
-    /* fastpath to return the necessary number of
-     * * records */
-    if (allocated_records == 0)
-	return;
-
-    fp = fopen("/sys/kernel/gpu/mem_info", "r");
-
-    if (fp == NULL)
-	return;
-
-    while(1) {
-	if (fgets(line, sizeof(line), fp) == NULL)
-	    break;
-
-	r = sscanf(line, "%s", mem_type);
-	if (!strcmp(mem_type, "pid:")) {
-	    r = sscanf(line, "%*s %d %zu\n", &cur_pid, &mem_size);
-	    if (!r) {
-		    fclose(fp);
-		    return;
-	    }
-
-	    if(cur_pid != pid)
-		continue;
-	    else
-		break;
-	}
-	mem_size = 0;
-	break;
+    FILE* fp = fopen("/sys/kernel/gpu/mem_info", "r");
+    if (!fp) return;
+    char line[1024];
+    uint64_t bytes = 0;
+    bool found = false, valid = true;
+    while (fgets(line, sizeof(line), fp)) {
+        bool matched;
+        uint64_t value = 0;
+        // Never accept a split or truncated sysfs record.
+        if (!strchr(line, '\n') || !parseGpuLine(line, pid, &value, &matched) ||
+            (matched && found)) {
+            valid = false;
+            break;
+        }
+        if (matched) {
+            found = true;
+            bytes = value;
+        }
     }
-
-    if (fp != NULL)
-	fclose(fp);
-
-    if (allocated_records > 0) {
-	MemtrackRecord record = {
-	    .flags = static_cast<int32_t>(sgpu_available_flags[0]),
-	    .sizeInBytes = static_cast<long>(0),
-	};
-	_aidl_return->emplace_back(record);
-    }
-    if (allocated_records > 1) {
-	MemtrackRecord record = {
-	    .flags = static_cast<int32_t>(sgpu_available_flags[1]),
-	    .sizeInBytes = static_cast<long>(mem_size),
-	};
-	_aidl_return->emplace_back(record);
+    if (ferror(fp)) valid = false;
+    fclose(fp);
+    if (!valid) return;
+    for (size_t i = 0; i < ARRAY_SIZE(sgpu_available_flags); ++i) {
+        MemtrackRecord record = {
+            .flags = static_cast<int32_t>(sgpu_available_flags[i]),
+            .sizeInBytes = i == 0 ? 0 : static_cast<int64_t>(bytes),
+        };
+        _aidl_return->emplace_back(record);
     }
 }
 

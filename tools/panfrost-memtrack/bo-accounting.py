@@ -82,6 +82,7 @@ def reconcile(observations):
     totals = defaultdict(Fraction)
     excluded = defaultdict(int)
     eligible = 0
+    eligible_resident = 0
     vma_objects = Counter()
     for oid, per_client in objects.items():
         vals = {row[:-1] for row in per_client.values()}
@@ -104,7 +105,11 @@ def reconcile(observations):
         for pid in pids:
             totals[pid] += Fraction(resident, len(pids))
         eligible += 1
-    return {'eligible_objects': eligible, 'excluded_object_counts': dict(excluded),
+        eligible_resident += resident
+    if sum(totals.values(), Fraction(0)) != eligible_resident:
+        raise ValueError('observed share conservation failure')
+    return {'eligible_objects': eligible, 'eligible_resident_bytes': eligible_resident,
+            'excluded_object_counts': dict(excluded),
             'observed_share_bytes': {str(p): {'numerator': x.numerator, 'denominator': x.denominator}
                                      for p, x in sorted(totals.items())},
             'cpu_mapping_history_objects': dict(vma_objects),
