@@ -37,10 +37,14 @@ def parse(text):
         return values[0]
     drivers = [l.split(':', 1)[1].strip() for l in lines if l.startswith('drm-driver:')]
     if 'panfrost' not in drivers:
+        if any(l.startswith('panfrost-bo') for l in lines):
+            raise ValueError('Panfrost records without matching driver')
         return None
     if drivers != ['panfrost']:
         raise ValueError('ambiguous driver')
     cid, = numbers(one('drm-client-id:'), 1)
+    if not cid:
+        raise ValueError('invalid client id')
     version, = numbers(one('panfrost-bo-version:'), 1)
     if version not in (1, 2):
         raise ValueError('unsupported schema')
@@ -81,6 +85,7 @@ def reconcile(observations):
             objects[oid][cid] = row
     totals = defaultdict(Fraction)
     excluded = defaultdict(int)
+    excluded_resident = defaultdict(int)
     eligible = 0
     eligible_resident = 0
     vma_objects = Counter()
@@ -97,9 +102,11 @@ def reconcile(observations):
             # Exported/imported allocations can belong to GRAPHICS or OTHER;
             # CPU mapped allocations need exact overlap accounting.
             excluded['external_or_cpu_mapping_history'] += 1
+            excluded_resident['external_or_cpu_mapping_history'] += resident
             continue
         if handles != sum(row[-1] for row in per_client.values()):
             excluded['missing_or_duplicate_handles'] += 1
+            excluded_resident['missing_or_duplicate_handles'] += resident
             continue
         pids = set().union(*(owners[cid] for cid in per_client))
         for pid in pids:
@@ -110,6 +117,8 @@ def reconcile(observations):
         raise ValueError('observed share conservation failure')
     return {'eligible_objects': eligible, 'eligible_resident_bytes': eligible_resident,
             'excluded_object_counts': dict(excluded),
+            'excluded_observed_resident_bytes': dict(excluded_resident),
+            'inconsistent_objects_have_no_resident_estimate': True,
             'observed_share_bytes': {str(p): {'numerator': x.numerator, 'denominator': x.denominator}
                                      for p, x in sorted(totals.items())},
             'cpu_mapping_history_objects': dict(vma_objects),
@@ -133,7 +142,10 @@ def scan(root):
                 data = f.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise ValueError('fdinfo size limit exceeded')
-            record = parse(data.decode('ascii', errors='replace'))
+            if not data.endswith(b'\n'):
+                raise ValueError('unterminated fdinfo capture')
+            relevant = [l for l in data.splitlines() if l.startswith((b'drm-driver:', b'drm-client-id:', b'panfrost-bo'))]
+            record = parse(b'\n'.join(relevant).decode('ascii', errors='strict'))
             if record is not None:
                 cid, obj = record
                 rows += sum(row[-1] for row in obj.values())
