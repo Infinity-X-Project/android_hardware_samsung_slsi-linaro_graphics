@@ -391,10 +391,15 @@ void ExynosDevice::fpsChangedCallback() {
 }
 
 uint32_t ExynosDevice::getDeviceInterfaceType() {
+#ifdef EXYNOS_HWC_FORCE_FB
+    // A render-only DRM card is not a DPU20 display controller.
+    return INTERFACE_TYPE_FB;
+#else
     if (access(DRM_DEVICE_PATH, F_OK) == NO_ERROR)
         return INTERFACE_TYPE_DRM;
     else
         return INTERFACE_TYPE_FB;
+#endif
 }
 
 void ExynosDevice::initDeviceInterface(uint32_t interfaceType) {

@@ -8,7 +8,10 @@ cc_defaults {
         "-Wno-unused-variable",
         "-Wthread-safety",
         "-DBUILD_VARIANT_USER",
-    ] + select(soong_config_variable("exynos_hwc", "HWC_SUPPORT_COLOR_TRANSFORM"), {
+    ] + select(soong_config_variable("exynos_hwc", "target_soc_base"), {
+        "exynos9820": ["-DEXYNOS_HWC_FORCE_FB"],
+        default: [],
+    }) + select(soong_config_variable("exynos_hwc", "HWC_SUPPORT_COLOR_TRANSFORM"), {
         true: ["-DHWC_SUPPORT_COLOR_TRANSFORM"],
         default: [],
     }) + select(soong_config_variable("exynos_hwc", "HWC_SUPPORT_RENDER_INTENT"), {
