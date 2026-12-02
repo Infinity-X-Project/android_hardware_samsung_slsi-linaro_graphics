@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+// Compile-only ARM64 candidate. No vendor blob or default driver is replaced.
+cc_library_shared {
+    name: "libpanfrost_tof_opencl",
+    vendor: true,
+    compile_multilib: "64",
+    srcs: ["mali-opencl.c"],
+    include_dirs: ["external/mesa3d/include"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-DTOF_LOADER_PATH=\"/vendor/lib64/panfrost-tof/libOpenCL.so.1\"",
+    ],
+    shared_libs: ["libdl"],
+    version_script: "exports.map",
+}

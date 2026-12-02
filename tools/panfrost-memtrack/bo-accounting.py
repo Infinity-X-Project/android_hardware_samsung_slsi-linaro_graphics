@@ -136,7 +136,7 @@ def scan(root):
             record = parse(data.decode('ascii', errors='replace'))
             if record is not None:
                 cid, obj = record
-                rows += len(obj)
+                rows += sum(row[-1] for row in obj.values())
                 if rows > MAX_ROWS:
                     raise ValueError('capture object limit exceeded')
                 observations.append((int(pid.name), cid, obj))
