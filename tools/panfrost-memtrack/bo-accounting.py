@@ -7,7 +7,7 @@ CPU mapping history, external DMA-BUFs and concurrent mutations limit coverage.
 import argparse
 import json
 import re
-from collections import defaultdict
+from collections import defaultdict, Counter
 from fractions import Fraction
 from pathlib import Path
 
@@ -41,20 +41,30 @@ def parse(text):
     if drivers != ['panfrost']:
         raise ValueError('ambiguous driver')
     cid, = numbers(one('drm-client-id:'), 1)
-    if numbers(one('panfrost-bo-version:'), 1) != (1,):
+    version, = numbers(one('panfrost-bo-version:'), 1)
+    if version not in (1, 2):
         raise ValueError('unsupported schema')
     rows = {}
     raw = [l.split(':', 1)[1] for l in lines if l.startswith('panfrost-bo:')]
     if len(raw) > MAX_OBJECTS or numbers(one('panfrost-bo-end:'), 2) != (len(raw), 1):
         raise ValueError('truncated inventory')
+    multiplicity = Counter()
     for line in raw:
-        oid, size, resident, handles, flags = numbers(line, 5)
+        vals = numbers(line, 5 if version == 1 else 6)
+        oid, size, resident, handles, flags = vals[:5]
+        vmas = vals[5] if version == 2 else None
         if not oid or not size or resident > size or not handles or flags > 7:
             raise ValueError('invalid object record')
-        if oid in rows:
-            raise ValueError('duplicate object in client')
-        rows[oid] = (size, resident, handles, flags)
-    return cid, rows
+        if vmas and (not flags & 2 or flags & 4):
+            raise ValueError('inconsistent native VMA count')
+        row = (size, resident, handles, flags, vmas)
+        if oid in rows and (version == 1 or rows[oid] != row):
+            raise ValueError('inconsistent duplicate object in client')
+        rows[oid] = row
+        multiplicity[oid] += 1
+        if multiplicity[oid] > handles:
+            raise ValueError('handle multiplicity exceeds total')
+    return cid, {oid: (*row, multiplicity[oid]) for oid, row in rows.items()}
 
 
 def reconcile(observations):
@@ -72,18 +82,22 @@ def reconcile(observations):
     totals = defaultdict(Fraction)
     excluded = defaultdict(int)
     eligible = 0
+    vma_objects = Counter()
     for oid, per_client in objects.items():
-        vals = set(per_client.values())
+        vals = {row[:-1] for row in per_client.values()}
         if len(vals) != 1:
             excluded['inconsistent_object'] += 1
             continue
-        size, resident, handles, flags = vals.pop()
+        size, resident, handles, flags, vmas = vals.pop()
+        if flags & 2:
+            vma_objects['unknown' if vmas is None or flags & 4 else
+                        'active' if vmas else 'no_active_native_vma'] += 1
         if flags:
             # Exported/imported allocations can belong to GRAPHICS or OTHER;
             # CPU mapped allocations need exact overlap accounting.
             excluded['external_or_cpu_mapping_history'] += 1
             continue
-        if handles != len(per_client):
+        if handles != sum(row[-1] for row in per_client.values()):
             excluded['missing_or_duplicate_handles'] += 1
             continue
         pids = set().union(*(owners[cid] for cid in per_client))
@@ -93,6 +107,7 @@ def reconcile(observations):
     return {'eligible_objects': eligible, 'excluded_object_counts': dict(excluded),
             'observed_share_bytes': {str(p): {'numerator': x.numerator, 'denominator': x.denominator}
                                      for p, x in sorted(totals.items())},
+            'cpu_mapping_history_objects': dict(vma_objects),
             'scope': 'diagnostic observed-holder shares only; not authoritative Android PSS',
             'complete_process_coverage_proven': False}
 
