@@ -64,54 +64,38 @@ struct dmabuf_trace_memory {
 const char DMABUF_TRACE_PATH[] = "/dev/dmabuf_trace";
 static int dmabuf_gki_footprint(struct memtrack_record *records, pid_t pid, int type, int count)
 {
+    if (count < 1 || count > static_cast<int>(NUM_AVAILABLE_FLAGS) || pid < 0)
+        return -EINVAL;
+
     struct dmabuf_trace_memory data = {};
-
-    struct LocalSweeper {
-        int fd;
-        uint32_t *flags;
-        uint32_t *size_in_bytes;
-
-        LocalSweeper() : fd(-1), flags(nullptr), size_in_bytes(nullptr) { }
-        ~LocalSweeper() {
-            if (fd >= 0)
-                close(fd);
-
-            if (flags)
-                free(flags);
-
-            if (size_in_bytes)
-                free(size_in_bytes);
-        }
-    } sweeper;
-
+    uint32_t flags[NUM_AVAILABLE_FLAGS] = {};
+    uint32_t sizes[NUM_AVAILABLE_FLAGS] = {};
     int fd = open(DMABUF_TRACE_PATH, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
-        return -EACCES;
-    sweeper.fd = fd;
+        return -errno;
 
-    data.flags = (uint32_t *)calloc(count, sizeof(int32_t));
-    if (!data.flags)
-        return -ENOMEM;
-    sweeper.flags = data.flags;
-
-    data.size_in_bytes = (uint32_t *)calloc(count, sizeof(int32_t));
-    if (!data.size_in_bytes)
-        return -ENOMEM;
-    sweeper.size_in_bytes = data.size_in_bytes;
-
+    data.flags = flags;
+    data.size_in_bytes = sizes;
     data.type = type;
     data.count = count;
     data.pid = pid;
-    for (size_t i = 0; i < count; i++)
-        data.flags[i] = available_flags[i];
+    for (int i = 0; i < count; i++)
+        flags[i] = available_flags[i];
 
     int ret = ioctl(fd, DMABUF_TRACE_IOCTL_GET_MEMORY, &data);
+    int saved_errno = errno;
+    close(fd);
     if (ret < 0)
-        return ret;
-
-    for (size_t i = 0; i < count; i++)
-        records[i].size_in_bytes = data.size_in_bytes[i];
-
+        return -saved_errno;
+    if (data.count != static_cast<uint32_t>(count) ||
+        data.pid != static_cast<uint32_t>(pid) || data.type != static_cast<uint32_t>(type))
+        return -EIO;
+    for (int i = 0; i < count; i++) {
+        if (flags[i] != available_flags[i])
+            return -EIO;
+    }
+    for (int i = 0; i < count; i++)
+        records[i].size_in_bytes = sizes[i];
     return 0;
 }
 

@@ -67,56 +67,37 @@ static uint32_t sgpu_available_flags[] = {
 const char DMABUF_TRACE_PATH[] = "/dev/dmabuf_trace";
 static void getDmaBufMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
     struct dmabuf_trace_memory data = {};
-    unsigned int count = ARRAY_SIZE(available_flags);
-
-    struct LocalSweeper {
-        int fd;
-        uint32_t *flags;
-        uint32_t *size_in_bytes;
-
-        LocalSweeper() : fd(-1), flags(nullptr), size_in_bytes(nullptr) { }
-        ~LocalSweeper() {
-            if (fd >= 0)
-                close(fd);
-
-            if (flags)
-                free(flags);
-
-            if (size_in_bytes)
-                free(size_in_bytes);
-        }
-    } sweeper;
+    constexpr size_t count = ARRAY_SIZE(available_flags);
+    uint32_t flags[count] = {};
+    uint32_t sizes[count] = {};
 
     int fd = open(DMABUF_TRACE_PATH, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return;
 
-    sweeper.fd = fd;
-
-    data.flags = (uint32_t *)calloc(count, sizeof(int32_t));
-    if (!data.flags)
-        return;
-    sweeper.flags = data.flags;
-
-    data.size_in_bytes = (uint32_t *)calloc(count, sizeof(int32_t));
-    if (!data.size_in_bytes)
-        return;
-    sweeper.size_in_bytes = data.size_in_bytes;
-
+    data.flags = flags;
+    data.size_in_bytes = sizes;
     data.count = count;
-    data.type = (uint32_t)MemtrackType::GRAPHICS;
+    data.type = static_cast<uint32_t>(MemtrackType::GRAPHICS);
     data.pid = pid;
     for (size_t i = 0; i < count; i++)
-        data.flags[i] = available_flags[i];
+        flags[i] = available_flags[i];
 
-    int ret = ioctl(fd, DMABUF_TRACE_IOCTL_GET_MEMORY, &data);
-    if (ret < 0)
+    const int ret = ioctl(fd, DMABUF_TRACE_IOCTL_GET_MEMORY, &data);
+    close(fd);
+    if (ret < 0 || data.count != count || data.pid != static_cast<uint32_t>(pid) ||
+        data.type != static_cast<uint32_t>(MemtrackType::GRAPHICS))
         return;
-
+    // The ABI uses in/out pointers. Consume only our own fixed storage and
+    // reject a response that cannot be associated with the requested flags.
+    for (size_t i = 0; i < count; i++) {
+        if (flags[i] != available_flags[i])
+            return;
+    }
     for (size_t i = 0; i < count; i++) {
         MemtrackRecord record = {
-            .flags = static_cast<int32_t>(data.flags[i]),
-            .sizeInBytes = static_cast<int64_t>(data.size_in_bytes[i]),
+            .flags = static_cast<int32_t>(flags[i]),
+            .sizeInBytes = static_cast<int64_t>(sizes[i]),
         };
         _aidl_return->emplace_back(record);
     }
