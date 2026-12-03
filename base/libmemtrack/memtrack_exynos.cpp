@@ -23,6 +23,7 @@
 #include <hardware/memtrack.h>
 
 #include "memtrack_exynos.h"
+#include "BackendProbe.h"
 
 int exynos_memtrack_init(const struct memtrack_module __unused *module)
 {
@@ -35,27 +36,30 @@ int exynos_memtrack_get_memory(const struct memtrack_module __unused *module,
                                 struct memtrack_record *records,
                                 size_t *num_records)
 {
-    struct stat st;
+    if (!num_records || pid < 0 || (*num_records && !records)) return -EINVAL;
 
+    using exynos_memtrack::probeDirectory;
     switch (type) {
-        case MEMTRACK_TYPE_GL:
-            if (!stat("/d/mali/mem", &st) && S_ISDIR(st.st_mode)) {
-                return mali_memtrack_get_memory(pid, type, records, num_records);
-	    }
-	    else if (!stat("/sys/kernel/gpu", &st) && S_ISDIR(st.st_mode)) {
-		return sgpu_memtrack_get_memory(pid, type, records, num_records);
-	    }
-            break;
-        case MEMTRACK_TYPE_GRAPHICS:
-            if (!stat("/d/ion/clients", &st) && S_ISDIR(st.st_mode))
-                return ion_memtrack_get_memory(pid, type, records, num_records);
-            // fall-through
-            [[clang::fallthrough]];
+        case MEMTRACK_TYPE_GL: {
+            const int mali = probeDirectory("/d/mali/mem");
+            if (mali < 0) return mali;
+            if (mali) return mali_memtrack_get_memory(pid, type, records, num_records);
+            const int sgpu = probeDirectory("/sys/kernel/gpu");
+            if (sgpu < 0) return sgpu;
+            if (sgpu) return sgpu_memtrack_get_memory(pid, type, records, num_records);
+            // No validated Panfrost PSS provider is available.
+            return -ENODEV;
+        }
+        case MEMTRACK_TYPE_GRAPHICS: {
+            const int ion = probeDirectory("/d/ion/clients");
+            if (ion < 0) return ion;
+            if (ion) return ion_memtrack_get_memory(pid, type, records, num_records);
+            return dmabuf_memtrack_get_memory(pid, type, records, num_records);
+        }
         default:
             return dmabuf_memtrack_get_memory(pid, type, records, num_records);
     }
 
-    return -ENODEV;
 }
 
 static struct hw_module_methods_t memtrack_module_methods = {

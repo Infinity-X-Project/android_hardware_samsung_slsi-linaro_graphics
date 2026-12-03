@@ -8,6 +8,7 @@
 #include <cstring>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 
 #include "TraceMemory.h"
 
@@ -20,6 +21,7 @@ static inline int readGpuMemory(FILE* fp, pid_t pid, uint64_t max, uint64_t* out
     uint64_t bytes = 0;
     bool found = false, sawRow = false;
     size_t lines = 0;
+    std::unordered_set<uint64_t> seen;
     while (fgets(line, sizeof(line), fp)) {
         if (++lines > 32768) return -E2BIG;
         if (!strchr(line, '\n')) return -EIO;
@@ -31,6 +33,7 @@ static inline int readGpuMemory(FILE* fp, pid_t pid, uint64_t max, uint64_t* out
             !parseUnsigned(owner.data(), owner.size(), 10, INT_MAX, &parsedPid) ||
             !parseUnsigned(size.data(), size.size(), 10, UINT64_MAX, &parsedSize))
             return -EIO;
+        if (!seen.insert(parsedPid).second) return -EIO;
         sawRow = true;
         if (parsedPid != static_cast<uint64_t>(pid)) continue;
         if (found) return -EIO;

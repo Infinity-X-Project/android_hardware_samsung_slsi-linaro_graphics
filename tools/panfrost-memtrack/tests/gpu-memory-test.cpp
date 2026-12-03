@@ -27,6 +27,7 @@ int main() {
     test("pid: 1 18446744073709551616\n", 1, UINT64_MAX, -EIO);
     test("pid: 1 -1\n", 1, UINT64_MAX, -EIO);
     test("pid: 1 3\npid: 1 3\n", 1, UINT64_MAX, -EIO);
+    test("pid: 2 3\npid: 2 4\npid: 1 5\n", 1, UINT64_MAX, -EIO);
     test("pid: 1 3\npid: 2 x\n", 1, UINT64_MAX, -EIO);
     test("pid: 1 3 extra\n", 1, UINT64_MAX, -EIO);
     test("pid: 1 3", 1, UINT64_MAX, -EIO);
