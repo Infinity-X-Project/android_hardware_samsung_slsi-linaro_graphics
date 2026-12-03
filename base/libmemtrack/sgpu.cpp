@@ -8,6 +8,7 @@
 #include <hardware/memtrack.h>
 
 #include "memtrack_exynos.h"
+#include "GpuMemory.h"
 
 /* Following includes added for directory parsing. */
 #include <sys/types.h>
@@ -34,54 +35,18 @@ int sgpu_memtrack_get_memory(pid_t pid, int __unused type,
                              struct memtrack_record *records,
                              size_t *num_records)
 {
-    size_t allocated_records = min(*num_records, ARRAY_SIZE(sgpu_record_templates));
-    FILE *fp;
-    char line[1024] = {0}, mem_type[16] = {0};
-    int r, cur_pid;
-    size_t mem_size = 0;
-
+    if (!num_records || pid < 0 || (*num_records && !records)) return -EINVAL;
+    const size_t allocated_records = min(*num_records, ARRAY_SIZE(sgpu_record_templates));
     *num_records = ARRAY_SIZE(sgpu_record_templates);
+    // Keep the legacy two-call record count contract.
+    if (!allocated_records) return 0;
 
-    /* fastpath to return the necessary number of records */
-    if (allocated_records == 0)
-        return 0;
-
+    uint64_t bytes = 0;
+    int ret = exynos_memtrack::queryGpuMemory(pid, SIZE_MAX, &bytes);
+    if (ret) return ret;
     memcpy(records, sgpu_record_templates,
            sizeof(struct memtrack_record) * allocated_records);
-
-    fp = fopen("/sys/kernel/gpu/mem_info", "r");
-
-    if (fp == NULL)
-	return 0;
-
-    while(1) {
-	if (fgets(line, sizeof(line), fp) == NULL)
-	    break;
-
-	r = sscanf(line, "%s", mem_type);
-	if (!strcmp(mem_type, "pid:")) {
-	    r = sscanf(line, "%*s %d %zu\n", &cur_pid, &mem_size);
-	    if (!r) {
-		fclose(fp);
-	        return r;
-	    }
-
-	    if(cur_pid != pid)
-		continue;
-	    else
-		break;
-	}
-	mem_size = 0;
-	break;
-    }
-
-    if (fp != NULL)
-	    fclose(fp);
-
-    if (allocated_records > 0)
-        records[0].size_in_bytes = 0;
-    if (allocated_records > 1)
-        records[1].size_in_bytes = mem_size;
-
+    records[0].size_in_bytes = 0;
+    if (allocated_records > 1) records[1].size_in_bytes = static_cast<size_t>(bytes);
     return 0;
 }

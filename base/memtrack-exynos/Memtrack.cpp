@@ -28,6 +28,7 @@
 
 #include "Memtrack.h"
 #include "../libmemtrack/TraceMemory.h"
+#include "../libmemtrack/GpuMemory.h"
 
 #include <sys/types.h>
 #include <dirent.h>
@@ -68,61 +69,10 @@ static int getDmaBufMem(pid_t pid, std::vector<MemtrackRecord>* out) {
     return 0;
 }
 
-// Strict decimal parsing: sysfs values must fit the AIDL int64 byte count.
-static bool parseGpuBytes(const std::string& token, uint64_t max, uint64_t* out) {
-    if (token.empty()) return false;
-    uint64_t value = 0;
-    for (char ch : token) {
-        if (ch < '0' || ch > '9') return false;
-        unsigned digit = static_cast<unsigned>(ch - '0');
-        if (value > max / 10 || (value == max / 10 && digit > max % 10))
-            return false;
-        value = value * 10 + digit;
-    }
-    *out = value;
-    return true;
-}
-
-static bool parseGpuLine(const char* line, pid_t pid, uint64_t* bytes, bool* matched) {
-    std::istringstream row(line);
-    std::string tag, owner, size, trailing;
-    uint64_t parsedPid, parsedSize;
-    *matched = false;
-    if (!(row >> tag) || tag != "pid:") return true;
-    if (!(row >> owner >> size) || (row >> trailing) ||
-        !parseGpuBytes(owner, INT_MAX, &parsedPid) ||
-        !parseGpuBytes(size, INT64_MAX, &parsedSize)) return false;
-    if (parsedPid == static_cast<uint64_t>(pid)) {
-        *matched = true;
-        *bytes = parsedSize;
-    }
-    return true;
-}
-
 static int getGpuMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
-    FILE* fp = fopen("/sys/kernel/gpu/mem_info", "r");
-    if (!fp) return -errno;
-    char line[1024];
     uint64_t bytes = 0;
-    bool found = false, valid = true;
-    while (fgets(line, sizeof(line), fp)) {
-        bool matched;
-        uint64_t value = 0;
-        // Never accept a split or truncated sysfs record.
-        if (!strchr(line, '\n') || !parseGpuLine(line, pid, &value, &matched) ||
-            (matched && found)) {
-            valid = false;
-            break;
-        }
-        if (matched) {
-            found = true;
-            bytes = value;
-        }
-    }
-    if (ferror(fp)) valid = false;
-    fclose(fp);
-    if (!valid) return -EIO;
-    if (pid == 0 && !found) return -ENOTSUP;
+    int ret = exynos_memtrack::queryGpuMemory(pid, INT64_MAX, &bytes);
+    if (ret) return ret;
     for (size_t i = 0; i < ARRAY_SIZE(sgpu_available_flags); ++i) {
         MemtrackRecord record = {
             .flags = static_cast<int32_t>(sgpu_available_flags[i]),
