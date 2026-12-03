@@ -27,6 +27,7 @@
 #include <sys/ioctl.h>
 
 #include "Memtrack.h"
+#include "../libmemtrack/TraceMemory.h"
 
 #include <sys/types.h>
 #include <dirent.h>
@@ -36,23 +37,10 @@ namespace android {
 namespace hardware {
 namespace memtrack {
 
-struct dmabuf_trace_memory {
-    __u32 version;
-    __u32 pid;
-    __u32 count;
-    __u32 type;
-    __u32 *flags;
-    __u32 *size_in_bytes;
-    __u32 reserved[2];
-};
-
-#define DMABUF_TRACE_BASE   't'
-#define DMABUF_TRACE_IOCTL_GET_MEMORY    _IOWR(DMABUF_TRACE_BASE, 0, struct dmabuf_trace_memory)
-
 #define ARRAY_SIZE(x) (sizeof(x)/sizeof(x[0]))
 #define min(x, y) ((x) < (y) ? (x) : (y))
 
-static uint32_t available_flags[] = {
+static const uint32_t available_flags[] = {
     MemtrackRecord::FLAG_SMAPS_UNACCOUNTED | MemtrackRecord::FLAG_SHARED_PSS | MemtrackRecord::FLAG_SYSTEM | MemtrackRecord::FLAG_NONSECURE,
     MemtrackRecord::FLAG_SMAPS_UNACCOUNTED | MemtrackRecord::FLAG_SHARED_PSS | MemtrackRecord::FLAG_DEDICATED | MemtrackRecord::FLAG_NONSECURE,
     MemtrackRecord::FLAG_SMAPS_UNACCOUNTED | MemtrackRecord::FLAG_SHARED_PSS | MemtrackRecord::FLAG_SYSTEM | MemtrackRecord::FLAG_SECURE,
@@ -64,43 +52,20 @@ static uint32_t sgpu_available_flags[] = {
     MemtrackRecord::FLAG_SMAPS_UNACCOUNTED | MemtrackRecord::FLAG_PRIVATE | MemtrackRecord::FLAG_NONSECURE,
 };
 
-const char DMABUF_TRACE_PATH[] = "/dev/dmabuf_trace";
-static void getDmaBufMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
-    struct dmabuf_trace_memory data = {};
+static int getDmaBufMem(pid_t pid, std::vector<MemtrackRecord>* out) {
     constexpr size_t count = ARRAY_SIZE(available_flags);
-    uint32_t flags[count] = {};
     uint32_t sizes[count] = {};
-
-    int fd = open(DMABUF_TRACE_PATH, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return;
-
-    data.flags = flags;
-    data.size_in_bytes = sizes;
-    data.count = count;
-    data.type = static_cast<uint32_t>(MemtrackType::GRAPHICS);
-    data.pid = pid;
-    for (size_t i = 0; i < count; i++)
-        flags[i] = available_flags[i];
-
-    const int ret = ioctl(fd, DMABUF_TRACE_IOCTL_GET_MEMORY, &data);
-    close(fd);
-    if (ret < 0 || data.count != count || data.pid != static_cast<uint32_t>(pid) ||
-        data.type != static_cast<uint32_t>(MemtrackType::GRAPHICS))
-        return;
-    // The ABI uses in/out pointers. Consume only our own fixed storage and
-    // reject a response that cannot be associated with the requested flags.
-    for (size_t i = 0; i < count; i++) {
-        if (flags[i] != available_flags[i])
-            return;
-    }
-    for (size_t i = 0; i < count; i++) {
+    int ret = exynos_memtrack::queryTrace(pid, static_cast<uint32_t>(MemtrackType::GRAPHICS),
+                                         count, available_flags, sizes);
+    if (ret) return ret;
+    for (size_t i = 0; i < count; ++i) {
         MemtrackRecord record = {
-            .flags = static_cast<int32_t>(flags[i]),
+            .flags = static_cast<int32_t>(available_flags[i]),
             .sizeInBytes = static_cast<int64_t>(sizes[i]),
         };
-        _aidl_return->emplace_back(record);
+        out->emplace_back(record);
     }
+    return 0;
 }
 
 // Strict decimal parsing: sysfs values must fit the AIDL int64 byte count.
@@ -134,9 +99,9 @@ static bool parseGpuLine(const char* line, pid_t pid, uint64_t* bytes, bool* mat
     return true;
 }
 
-static void getGpuMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
+static int getGpuMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
     FILE* fp = fopen("/sys/kernel/gpu/mem_info", "r");
-    if (!fp) return;
+    if (!fp) return -errno;
     char line[1024];
     uint64_t bytes = 0;
     bool found = false, valid = true;
@@ -156,7 +121,8 @@ static void getGpuMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
     }
     if (ferror(fp)) valid = false;
     fclose(fp);
-    if (!valid) return;
+    if (!valid) return -EIO;
+    if (pid == 0 && !found) return -ENOTSUP;
     for (size_t i = 0; i < ARRAY_SIZE(sgpu_available_flags); ++i) {
         MemtrackRecord record = {
             .flags = static_cast<int32_t>(sgpu_available_flags[i]),
@@ -164,12 +130,11 @@ static void getGpuMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
         };
         _aidl_return->emplace_back(record);
     }
+    return 0;
 }
 
 ndk::ScopedAStatus Memtrack::getMemory(int pid, MemtrackType type,
                                        std::vector<MemtrackRecord>* _aidl_return) {
-    struct stat st;
-
     if (pid < 0) {
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_ARGUMENT));
     }
@@ -179,16 +144,23 @@ ndk::ScopedAStatus Memtrack::getMemory(int pid, MemtrackType type,
     }
     _aidl_return->clear();
 
+    int ret = 0;
     switch (type) {
-	case MemtrackType::GL:
-	    if (!stat("/sys/kernel/gpu", &st) && S_ISDIR(st.st_mode))
-		getGpuMem(pid, _aidl_return);
-	    break;
-	case MemtrackType::GRAPHICS:
-	    getDmaBufMem(pid, _aidl_return);
-	    break;
-	default:
-	    break;
+    case MemtrackType::GL:
+        ret = getGpuMem(pid, _aidl_return);
+        break;
+    case MemtrackType::GRAPHICS:
+        // PID zero is reserved for total private GL memory.
+        if (pid != 0) ret = getDmaBufMem(pid, _aidl_return);
+        break;
+    default:
+        break;
+    }
+    if (ret) {
+        _aidl_return->clear();
+        if (ret == -ENOENT || ret == -ENODEV || ret == -ENOTTY || ret == -ENOTSUP)
+            return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+        return ndk::ScopedAStatus::fromServiceSpecificError(-ret);
     }
 
     return ndk::ScopedAStatus::ok();
