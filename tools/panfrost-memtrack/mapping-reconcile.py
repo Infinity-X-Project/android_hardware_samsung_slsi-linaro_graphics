@@ -19,13 +19,15 @@ MAX_SMAPS = 16 * 1024 * 1024
 MAX_CAPTURE = 256 * 1024 * 1024
 
 
-def parse_smaps(text):
+def parse_smaps(text, with_runs=False):
     """Return tagged mapping observations; keep addresses only for comparison."""
-    rows, header, sample, rss, flags = [], None, None, None, None
+    rows, header, sample, rss, flags, runs = [], None, None, None, None, None
     last = 0
 
     def finish():
         if header is None or sample is None:
+            if runs is not None:
+                raise ValueError('orphan backing runs')
             return
         start, end = header
         version, oid, size, pages, unit, present, normal, complete = sample
@@ -35,7 +37,17 @@ def parse_smaps(text):
                 or present > end - start or end - start > size or present > pages * unit
                 or complete != 1 or rss is None or normal > rss or flags is None or 'pf' not in flags):
             raise ValueError('invalid or incomplete native VMA sample')
-        rows.append((start, end, oid, size, pages, unit, present, normal))
+        row = (start, end, oid, size, pages, unit, present, normal)
+        if with_runs:
+            if runs is None:
+                raise ValueError('missing verified backing runs')
+            if (any(index >= size // unit or count > size // unit - index
+                    for index, count, _ in runs)
+                    or sum(count for _, count, _ in runs) * unit != present
+                    or sum(count for _, count, kind in runs if kind) * unit != normal):
+                raise ValueError('backing runs disagree with VMA sample')
+            row += (runs,)
+        rows.append(row)
         if len(rows) > r.bo.MAX_ROWS:
             raise ValueError('too many VMA samples')
 
@@ -49,11 +61,24 @@ def parse_smaps(text):
             if start < last or end <= start:
                 raise ValueError('overlapping or unordered VMA records')
             last, header = end, (start, end)
-            sample = rss = flags = None
+            sample = rss = flags = runs = None
         elif line.startswith('DriverPfnmap:'):
             if header is None or sample is not None:
                 raise ValueError('orphan or duplicate native VMA row')
             sample = r.bo.numbers(line.partition(':')[2], 8)
+        elif with_runs and line.startswith('DriverPfnmapRuns:'):
+            if header is None or sample is None or runs is not None:
+                raise ValueError('orphan or duplicate backing runs')
+            fields = line.partition(':')[2].split()
+            if len(fields) < 3 or len(fields) > 51:
+                raise ValueError('invalid backing run length')
+            values = r.bo.numbers(' '.join(fields), len(fields))
+            version, complete, count = values[:3]
+            if version != 1 or complete != 1 or count > 16 or len(values) != 3 + 3 * count:
+                raise ValueError('unsupported or incomplete backing runs')
+            runs = tuple(tuple(values[i:i + 3]) for i in range(3, len(values), 3))
+            if any(not n or normal not in (0, 1) for _, n, normal in runs):
+                raise ValueError('invalid backing run')
         elif line.startswith('Rss:'):
             match = re.fullmatch(r'Rss:\s+([0-9]{1,20}) kB', line)
             if header is None or not match or rss is not None:
@@ -80,14 +105,14 @@ def directories(path):
         yield int(entry.name), entry
 
 
-def scan(root):
+def scan(root, with_runs=False):
     # All reads are bounded; never access live /proc or follow capture symlinks.
     boot = r.read(root / 'boot_id', 128).decode('ascii').strip()
     if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', boot):
         raise ValueError('invalid boot ID')
     processes, threads, maps, records = {}, {}, {}, {}
     tids = set()
-    total = nfiles = nrows = 0
+    total = nfiles = nrows = nruns = 0
     for pid, p in directories(root / 'processes'):
         identity = r.process_identity(r.read(p / 'stat', 8192).decode('utf-8', errors='replace'), pid)
         processes[pid] = identity
@@ -97,7 +122,11 @@ def scan(root):
         total += len(smaps)
         if total > MAX_CAPTURE:
             raise ValueError('capture byte limit exceeded')
-        maps[pid] = parse_smaps(smaps.decode('utf-8', errors='replace'))
+        maps[pid] = parse_smaps(smaps.decode('utf-8', errors='replace'), with_runs)
+        if with_runs:
+            nruns += sum(len(row[-1]) for row in maps[pid])
+            if nruns > r.bo.MAX_ROWS:
+                raise ValueError('backing run limit exceeded')
         nrows += len(maps[pid])
         if nrows > r.bo.MAX_ROWS:
             raise ValueError('mapping limit exceeded')
