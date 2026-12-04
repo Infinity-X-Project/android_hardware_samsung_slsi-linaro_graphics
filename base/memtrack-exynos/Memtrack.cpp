@@ -29,6 +29,8 @@
 #include "Memtrack.h"
 #include "../libmemtrack/TraceMemory.h"
 #include "../libmemtrack/GpuMemory.h"
+#include "../libmemtrack/PanfrostMemtrack.h"
+#include "../libmemtrack/MaliMemory.h"
 
 #include <sys/types.h>
 #include <dirent.h>
@@ -40,6 +42,19 @@ namespace memtrack {
 
 #define ARRAY_SIZE(x) (sizeof(x)/sizeof(x[0]))
 #define min(x, y) ((x) < (y) ? (x) : (y))
+
+static_assert(static_cast<uint32_t>(MemtrackType::OTHER) == PFMT_OTHER);
+static_assert(static_cast<uint32_t>(MemtrackType::GL) == PFMT_GL);
+static_assert(static_cast<uint32_t>(MemtrackType::GRAPHICS) == PFMT_GRAPHICS);
+static_assert(static_cast<uint32_t>(MemtrackType::MULTIMEDIA) == PFMT_MULTIMEDIA);
+static_assert(static_cast<uint32_t>(MemtrackType::CAMERA) == PFMT_CAMERA);
+static_assert(MemtrackRecord::FLAG_SMAPS_UNACCOUNTED == PFMT_UNACCOUNTED);
+static_assert(MemtrackRecord::FLAG_SHARED_PSS == PFMT_SHARED_PSS);
+static_assert(MemtrackRecord::FLAG_PRIVATE == PFMT_PRIVATE);
+static_assert(MemtrackRecord::FLAG_SYSTEM == PFMT_SYSTEM);
+static_assert(MemtrackRecord::FLAG_DEDICATED == PFMT_DEDICATED);
+static_assert(MemtrackRecord::FLAG_NONSECURE == PFMT_NONSECURE);
+static_assert(MemtrackRecord::FLAG_SECURE == PFMT_SECURE);
 
 static const uint32_t available_flags[] = {
     MemtrackRecord::FLAG_SMAPS_UNACCOUNTED | MemtrackRecord::FLAG_SHARED_PSS | MemtrackRecord::FLAG_SYSTEM | MemtrackRecord::FLAG_NONSECURE,
@@ -72,6 +87,13 @@ static int getDmaBufMem(pid_t pid, std::vector<MemtrackRecord>* out) {
 static int getGpuMem(pid_t pid, std::vector<MemtrackRecord>* _aidl_return) {
     uint64_t bytes = 0;
     int ret = exynos_memtrack::queryGpuMemory(pid, INT64_MAX, &bytes);
+    // Preserve the existing Samsung sysfs provider when present. Only an
+    // absent interface permits a legacy Mali profile query, never a parse,
+    // authorization or I/O failure. PID zero still requires the existing
+    // explicit total provider; a profile is not a qualified global total.
+    // Panfrost still has no validated provider.
+    if (ret == -ENOENT && pid > 0)
+        ret = exynos_memtrack::queryMaliMemory(pid, INT64_MAX, &bytes);
     if (ret) return ret;
     for (size_t i = 0; i < ARRAY_SIZE(sgpu_available_flags); ++i) {
         MemtrackRecord record = {
@@ -95,7 +117,19 @@ ndk::ScopedAStatus Memtrack::getMemory(int pid, MemtrackType type,
     _aidl_return->clear();
 
     int ret = 0;
-    switch (type) {
+    if (exynos_memtrack::panfrostSelected()) {
+        const auto kind = static_cast<uint32_t>(type);
+        pfmt_query response = {};
+        ret = exynos_memtrack::queryPanfrostMemory(pid, kind, INT64_MAX, &response);
+        if (!ret) {
+            for (unsigned i = 0; i < response.count; ++i) {
+                _aidl_return->emplace_back(MemtrackRecord{
+                    .flags = static_cast<int32_t>(response.records[i].flags),
+                    .sizeInBytes = static_cast<int64_t>(response.records[i].bytes),
+                });
+            }
+        }
+    } else switch (type) {
     case MemtrackType::GL:
         ret = getGpuMem(pid, _aidl_return);
         break;

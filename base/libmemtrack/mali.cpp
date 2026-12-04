@@ -51,39 +51,9 @@ int mali_memtrack_get_memory(pid_t pid, int __unused type,
     *num_records = count;
     if (!allocated) return 0;
 
-    const std::string prefix = std::to_string(pid) + "_";
-    DIR* dir = opendir("/d/mali/mem/");
-    if (!dir) return -errno;
     uint64_t bytes = 0;
-    size_t profiles = 0, entries = 0;
-    int ret = 0;
-    // Per-request state; no shared filename buffer or silent truncation.
-    for (;;) {
-        errno = 0;
-        const struct dirent* entry = readdir(dir);
-        if (!entry) { if (errno) ret = -errno; break; }
-        if (++entries > 131072) { ret = -E2BIG; break; }
-        if (strncmp(entry->d_name, prefix.c_str(), prefix.size())) continue;
-        if (++profiles > 256) { ret = -E2BIG; break; }
-        int client = openat(dirfd(dir), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-        if (client < 0) { ret = -errno; break; }
-        int fd = openat(client, "mem_profile", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-        int saved = errno;
-        close(client);
-        if (fd < 0) { ret = -saved; break; }
-        FILE* fp = fdopen(fd, "r");
-        if (!fp) { ret = -errno; close(fd); break; }
-        uint64_t value = 0;
-        ret = exynos_memtrack::readMaliMemory(fp, &value);
-        if (fclose(fp) && !ret) ret = -EIO;
-        if (ret) break;
-        if (value > SIZE_MAX - bytes) { ret = -EOVERFLOW; break; }
-        bytes += value;
-    }
-    if (closedir(dir) && !ret) ret = -EIO;
+    int ret = exynos_memtrack::queryMaliMemory(pid, SIZE_MAX, &bytes);
     if (ret) return ret;
-    // PID zero is a total query, not proof of no GPU usage from an empty scan.
-    if (!pid && !profiles) return -ENOTSUP;
     memcpy(records, record_templates, allocated * sizeof(*records));
     records[0].size_in_bytes = 0;
     if (allocated > 1) records[1].size_in_bytes = static_cast<size_t>(bytes);

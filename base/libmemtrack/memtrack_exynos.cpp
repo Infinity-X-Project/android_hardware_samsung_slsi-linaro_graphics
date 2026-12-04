@@ -16,6 +16,7 @@
 
 #include <cstring>
 #include <cerrno>
+#include <climits>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,6 +25,20 @@
 
 #include "memtrack_exynos.h"
 #include "BackendProbe.h"
+#include "PanfrostMemtrack.h"
+
+static_assert(MEMTRACK_TYPE_OTHER == PFMT_OTHER);
+static_assert(MEMTRACK_TYPE_GL == PFMT_GL);
+static_assert(MEMTRACK_TYPE_GRAPHICS == PFMT_GRAPHICS);
+static_assert(MEMTRACK_TYPE_MULTIMEDIA == PFMT_MULTIMEDIA);
+static_assert(MEMTRACK_TYPE_CAMERA == PFMT_CAMERA);
+static_assert(MEMTRACK_FLAG_SMAPS_UNACCOUNTED == PFMT_UNACCOUNTED);
+static_assert(MEMTRACK_FLAG_SHARED_PSS == PFMT_SHARED_PSS);
+static_assert(MEMTRACK_FLAG_PRIVATE == PFMT_PRIVATE);
+static_assert(MEMTRACK_FLAG_SYSTEM == PFMT_SYSTEM);
+static_assert(MEMTRACK_FLAG_DEDICATED == PFMT_DEDICATED);
+static_assert(MEMTRACK_FLAG_NONSECURE == PFMT_NONSECURE);
+static_assert(MEMTRACK_FLAG_SECURE == PFMT_SECURE);
 
 int exynos_memtrack_init(const struct memtrack_module __unused *module)
 {
@@ -37,6 +52,27 @@ int exynos_memtrack_get_memory(const struct memtrack_module __unused *module,
                                 size_t *num_records)
 {
     if (!num_records || pid < 0 || (*num_records && !records)) return -EINVAL;
+
+    if (exynos_memtrack::panfrostSelected()) {
+        const auto kind = static_cast<uint32_t>(type);
+        if (type < MEMTRACK_TYPE_OTHER || type >= MEMTRACK_NUM_TYPES) return -ENODEV;
+        const size_t count = pfmt_count(kind);
+        if (!count) return -ENODEV;
+        const size_t allocated = *num_records < count ? *num_records : count;
+        if (!allocated) {
+            *num_records = count;
+            return 0;
+        }
+        pfmt_query response = {};
+        const int ret = exynos_memtrack::queryPanfrostMemory(pid, kind, SSIZE_MAX, &response);
+        if (ret) return ret == -ENOENT || ret == -ENOTTY || ret == -ENOTSUP ? -ENODEV : ret;
+        for (size_t i = 0; i < allocated; ++i) {
+            records[i].size_in_bytes = static_cast<size_t>(response.records[i].bytes);
+            records[i].flags = response.records[i].flags;
+        }
+        *num_records = count;
+        return 0;
+    }
 
     using exynos_memtrack::probeDirectory;
     switch (type) {
