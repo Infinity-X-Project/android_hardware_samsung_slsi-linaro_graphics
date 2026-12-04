@@ -25,7 +25,28 @@ soong_config_module_type {
     ],
 }
 
+// Both Memtrack implementations use the same product-selected provider.
+// Keep the activation guard in the device tree; packaging Mesa alone does
+// not select Panfrost accounting.
+soong_config_module_type {
+    name: "exynos_panfrost_memtrack_cc_defaults",
+    module_type: "cc_defaults",
+    config_namespace: "exynos9820_panfrost",
+    bool_variables: ["memtrack_provider"],
+    properties: ["cflags"],
+}
+
+exynos_panfrost_memtrack_cc_defaults {
+    name: "exynos_panfrost_memtrack_defaults",
+    soong_config_variables: {
+        memtrack_provider: {
+            cflags: ["-DEXYNOS9820_PANFROST_MEMTRACK=1"],
+        },
+    },
+}
+
 memtrack_cc_library_shared {
+    defaults: ["exynos_panfrost_memtrack_defaults"],
     name: "memtrack.target_board_platform",
     relative_install_path: "hw",
     proprietary: true,
