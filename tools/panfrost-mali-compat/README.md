@@ -67,13 +67,13 @@ deployable provider.
 - ToF camera tests on beyondx, d2s and d2x, performance and camera regressions.
 - No Mesa, libdrm, vendor, kernel, device tree or core ROM changes in this batch.
 
-## Android compile-only module
+## Android module
 
-`libpanfrost_tof_opencl` uses the standard Android build system and the unchanged
-Mesa headers. Its distinct SONAME does not collide with `libGLES_mali.so`. The
-ARM64 module expects a separately built, verified ICD loader at
-`/vendor/lib64/panfrost-tof/libOpenCL.so.1`. Nothing creates that directory or
-packages an unverified provider. Do not redirect the ToF binary to this module
-until real Rusticl and ICD dependency packaging, namespace discovery, OpenCL
-source/cache and camera tests pass. The existing isolated test bridge and
-original proprietary modules are unchanged.
+The bridge is built by vendor/samsung/exynos9820-common/panfrost-tof-bridge as
+`libGLES_mali` (the SONAME the ToF blob links on the Panfrost branch, where no
+Mali library exists). It binds to the packaged Khronos ICD loader
+`/vendor/lib64/panfrost-rusticl/libOpenCL.so` and, with `TOF_RUNTIME_DIR` set,
+first loads the provider's private dependencies from that directory by
+absolute path. The camera provider sets `RUSTICL_ENABLE=panfrost` and
+`OCL_ICD_VENDORS=/vendor/etc/panfrost-rusticl/icd`. Host tests and
+build-bridge.py build without `TOF_RUNTIME_DIR` and are unchanged.

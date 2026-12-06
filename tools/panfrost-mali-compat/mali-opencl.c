@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* OpenCL-only ABI bridge for isolated ToF tests. Not a Mali graphics driver. */
+/* OpenCL-only ABI bridge for the ToF datapath blob. Not a Mali graphics driver. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -23,6 +23,33 @@ static _Thread_local bool initializing;
 #include "../panfrost-tof/required-symbols.h"
 #undef TOF_SYMBOL
 
+#ifdef TOF_RUNTIME_DIR
+/*
+ * The packaged runtime lives in a private directory that is not on the
+ * linker search path. Load the provider's dependencies by absolute path,
+ * in dependency order, so its DT_NEEDED entries resolve to these already
+ * loaded objects by SONAME. Kept resident for the life of the process.
+ */
+static const char *const runtime_deps[] = {
+    TOF_RUNTIME_DIR "/libc++_shared.so",
+    TOF_RUNTIME_DIR "/libLLVM.so",
+    TOF_RUNTIME_DIR "/libLLVMSPIRVLib.so",
+    TOF_RUNTIME_DIR "/libclang-cpp.so",
+    TOF_RUNTIME_DIR "/libdrm.so",
+};
+
+static bool preload_runtime(void)
+{
+    for (size_t i = 0; i < sizeof(runtime_deps) / sizeof(runtime_deps[0]); ++i) {
+        if (!dlopen(runtime_deps[i], RTLD_NOW | RTLD_LOCAL))
+            return false;
+    }
+    return true;
+}
+#else
+static bool preload_runtime(void) { return true; }
+#endif
+
 static void initialize(void)
 {
     Dl_info self, owner;
@@ -30,6 +57,7 @@ static void initialize(void)
     void *handle = NULL;
     initializing = true;
     if (TOF_LOADER_PATH[0] != '/') goto done;
+    if (!preload_runtime()) goto done;
     expected = realpath(TOF_LOADER_PATH, NULL);
     if (!expected || !dladdr((void *)&initialize, &self)) goto done;
     handle = dlopen(TOF_LOADER_PATH, RTLD_NOW | RTLD_LOCAL);
