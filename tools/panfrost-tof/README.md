@@ -22,7 +22,7 @@ adb shell 'timeout 60 /data/local/tmp/panfrost-tof-probe /vendor/lib64/egl/libGL
 
 A shell linker namespace or SELinux failure is a diagnostic, not proof of GPU
 incompatibility. Do not weaken SELinux, change namespaces globally or run an
-untrusted provider. On a later Panfrost build, run against its real OpenCL
+untrusted provider. On the Panfrost branch, run against its real OpenCL
 provider instead (with Panfrost enabled in Rusticl if required). Do not load
 Mali against Panfrost. Keep the timeout. A pass demonstrates a small buffer
 compute workload and RGBA float image allocation, not the actual ToF kernels,

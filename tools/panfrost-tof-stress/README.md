@@ -1,7 +1,7 @@
 # ToF compute stress and validation gate
 
-Batch 6 adds a standalone synthetic OpenCL stress test. No production driver,
-HAL, vendor blobs, or previous batch files are changed. It repeatedly creates
+This standalone synthetic OpenCL stress test does not modify the production
+driver, HAL or vendor blobs. It repeatedly creates
 and releases contexts, queues, programs, kernels, buffers and events, fills and
 copies buffers, runs a kernel, waits for events, verifies every output element,
 and checks event profiling intervals and release return codes. It stops on the
@@ -21,8 +21,9 @@ adb -s SERIAL shell 'test ! -e /data/local/tmp/tof-stress'
 adb -s SERIAL push /tmp/tof-stress /data/local/tmp/tof-stress
 ```
 
-Use Batch 5 to prepare and deploy a separate, matching private provider bundle.
-Review the provider and loader identity and test Batch 5 first. Confirm loader
+Use the [private camera test tools](../panfrost-tof-camera/) to prepare and
+deploy a separate, matching provider bundle. Review provider and loader
+identity and run those tests first. Confirm loader
 ICD isolation before setting the following flag; it is an operator assertion,
 not an automatic isolation check. For CPU testing:
 
@@ -41,7 +42,7 @@ or unstable. No root, remount, SELinux change, or camera cache modification.
 
 1. Actual Android cross-build of provider, loader, bridge and probes; verify
    ABI, dependency closure, namespaces, and selected device identity.
-2. Run Batch 5 and this stress probe on each selected provider and device;
+2. Run the private camera tests and this stress probe on each selected provider and device;
    retain output and compare kernel profiling, thermal, and memory diagnostics.
 3. Compare real ToF depth/portrait, preview, recording, switching, suspend,
    repeated open/close against stock on beyondx, d2s and d2x. Use identical
@@ -49,7 +50,6 @@ or unstable. No root, remount, SELinux change, or camera cache modification.
    frame latency, failures, thermal state and memory over repeated sessions.
 4. Exercise source fallback with real Samsung blobs and provider caches in a
    verified private namespace. Never silently fall back to CPU or fake GPU.
-5. Only consider production integration after these gates pass; a synthetic
-   workload pass is not evidence of real ToF compatibility. Retain Mali as
-   baseline until a candidate can be validated. The main kernel bring-up can
-   proceed independently on the dedicated branch while these gates stay open.
+5. A synthetic workload pass is not evidence of real ToF compatibility.
+   Compare the existing Panfrost implementation against a separate known
+   stock baseline when available; do not switch or replace the active stack.

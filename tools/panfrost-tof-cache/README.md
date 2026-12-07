@@ -1,7 +1,7 @@
 # ToF source fallback and binary-cache validation
 
-Batch 4 adds isolated test infrastructure, not a production camera change.
-The existing Batch 3 bridge already forwards CL_INVALID_BINARY unchanged.
+These are isolated source/cache tests, not a production camera change.
+The existing [ToF bridge](../panfrost-mali-compat/) forwards CL_INVALID_BINARY unchanged.
 Do not add guessed binary-to-source mappings to the bridge: the OpenCL binary
 API receives no source or kernel name, and a blob may use runtime build options.
 The supplied vendor implementations have their own source fallback path.
@@ -39,13 +39,13 @@ for f in /tmp/tof-beyondx/*.cl; do clang -x cl -cl-std=CL1.2 -fsyntax-only "$f" 
 Repeat extraction for d2s and d2x with their own original blobs. Output must
 not exist. The test fixture is synthetic and must never be deployed.
 
-## Isolated Android test (after real Batch 2 and 3 builds)
+## Isolated Android test (after building the provider and bridge)
 
 ```
 CC=/path/to/ndk/bin/aarch64-linux-android35-clang \
  OPENCL_INCLUDE=/path/to/mesa/include bash build-probe.sh /tmp/tof-cache-probe
 ```
-After verifying Batch 1 GPU computation and ICD discovery, copy the executable
+After verifying GPU computation with the [provider probe](../panfrost-tof/) and ICD discovery, copy the executable
 and extracted source directory into a private test location. In a shell with
 Bash (e.g. Termux), run the suite using the actual isolated bridge path and
 chosen platform index. No global ICD or Mali symlinks should be changed.
@@ -63,7 +63,5 @@ binary rejection, compilation of the matching source, kernel creation, and
 provider-native binary extraction and reload in the same context. Binary
 buffers are bounded to 64 MiB; no cache files are written. A real vendor cache
 file, camera invocation, kernel execution, numerical depth correctness,
-performance, build options, persistent cache path, namespace integration and
-production packaging are still unverified. Preserve vendor caches and do not
-remove or overwrite any proprietary file. The bridge and active Mali remain
-unchanged. No changes outside Linaro graphics.
+performance, build options, persistent cache path and namespace behavior are not proven by this suite. Preserve vendor caches and do not
+remove or overwrite any proprietary file. The suite does not alter the installed bridge or graphics stack.

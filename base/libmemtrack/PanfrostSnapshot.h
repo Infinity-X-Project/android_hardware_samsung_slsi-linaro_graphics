@@ -41,13 +41,15 @@ constexpr unsigned long kDrmVersionIoctl = _IOWR('d', 0, NativeDrmVersion);
 
 static inline int queryPanfrostNativeSnapshot(int fd, uint64_t max,
                                                uint64_t* bytes, uint32_t* count) {
-    if (fd < 0 || !bytes || !count) return -EINVAL;
+    if (fd < 0 || !bytes || !count)
+        return -EINVAL;
     char name[16] = {};
     NativeDrmVersion v = {};
     v.nameLen = sizeof(name);
     v.name = name;
     int ret = ioctl(fd, kDrmVersionIoctl, &v);
-    if (ret < 0) return -errno;
+    if (ret < 0)
+        return -errno;
     if (ret != 0 || v.nameLen != sizeof("panfrost") - 1 ||
         memcmp(name, "panfrost", sizeof("panfrost") - 1))
         return -ENODEV;
@@ -57,7 +59,8 @@ static inline int queryPanfrostNativeSnapshot(int fd, uint64_t max,
     data.size = sizeof(data);
     data.scope = kNativeResident;
     ret = ioctl(fd, kNativeSnapshotIoctl, &data);
-    if (ret < 0) return -errno;
+    if (ret < 0)
+        return -errno;
     if (ret != 0 || data.version != kSnapshotVersion || data.size != sizeof(data) ||
         data.pid != 0 || data.scope != kNativeResident || data.reserved != 0 ||
         data.flags != kSnapshotComplete || data.count > kSnapshotMaxObjects)
@@ -67,9 +70,10 @@ static inline int queryPanfrostNativeSnapshot(int fd, uint64_t max,
         (data.count == 0 && data.bytes != 0) ||
         data.bytes / static_cast<uint64_t>(pageSize) < data.count)
         return -EIO;
-    if (data.bytes > max) return -EOVERFLOW;
+    if (data.bytes > max)
+        return -EOVERFLOW;
     *bytes = data.bytes;
     *count = data.count;
     return 0;
 }
-} // namespace exynos_memtrack
+}  // namespace exynos_memtrack

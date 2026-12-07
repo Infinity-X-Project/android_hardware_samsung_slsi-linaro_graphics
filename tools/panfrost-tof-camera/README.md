@@ -1,19 +1,18 @@
 # Isolated ToF camera and CPU candidate integration
 
-This batch supplies a real ARM64 llvmpipe/Rusticl build recipe, an explicitly
+These tools supply a real ARM64 llvmpipe/Rusticl build recipe, an explicitly
 selected CPU/GPU compute probe, a private test bundle assembler, a bounded
 runtime suite and read-only camera diagnostics. It does not enable CPU fallback
 in Samsung's camera HAL or replace any active library. The vendor packages for
 beyondx, d2s and d2x contain `libTOFProc_interface` and
 `libiu456_datapath_processor` under vendor/lib64. The common camera policy
 already grants access to gpu_device; this is not proof of DRM access or of
-loader namespace compatibility. No production camera code or policy changes
-are justified before running on the real provider.
+loader namespace compatibility. The private tests do not modify production camera code or policy.
 
 ## CPU candidate
 
 Use the same Android target LLVM/Clang, Rust, SPIR-V and libclc prerequisites
-as Batch 2, with an ARM64 cross file. Build separately from the GPU provider:
+as the [Rusticl build tools](../panfrost-rusticl/), with an ARM64 cross file. Build separately from the GPU provider:
 
 ```
 python3 build-cpu.py --mesa /path/mesa --cross /path/arm64.ini \
@@ -24,8 +23,8 @@ The supplied Mesa snapshot accepts `llvmpipe` as a Gallium driver but does
 not list it among default Rusticl enabled-driver choices. The private runtime
 explicitly sets RUSTICL_ENABLE=llvmpipe; never fake the OpenCL GPU device type.
 Real Android cross-build and CPU runtime availability remain untested. Stage
-its resulting library and compatible loader with Batch 2; build a matching
-Batch 3 bridge with the exact private directory. Do not mix the CPU and GPU
+its resulting library and compatible loader with the Rusticl staging tool; build a matching
+[ToF bridge](../panfrost-mali-compat/) with the exact private directory. Do not mix the CPU and GPU
 bundles. CPU is an experimental alternative, not a transparent fallback;
 Samsung may request CL_DEVICE_TYPE_GPU only or rely on GPU latency. Never
 retry on CPU inside the HAL, fake a GPU, or suppress a real provider error.
@@ -60,7 +59,7 @@ TOF_PRIVATE_ICD_CONFIRMED=yes bash /data/local/tmp/tof-candidate/run-private.sh 
 
 Use `gpu` for the GPU-only bundle. The explicit platform must contain exactly
 one device of the requested type. The test checks all 39 imports, actual simple
-buffer computation, image allocation, and the Batch 4 source/cache suite.
+buffer computation, image allocation, and the [source/cache suite](../panfrost-tof-cache/).
 The cache probe tests compilation and kernel creation, not ToF execution.
 Each process is bounded by timeout; no vendor cache is modified. Verify the
 printed provider/device identity separately. A pass is not camera activation.
@@ -79,6 +78,5 @@ bash capture-camera.sh /tmp/tof-panfrost-candidate SERIAL candidate
 Compare camera availability, crashes, dropped frames, depth accuracy against
 known scenes, latency, memory, thermal and power. These diagnostics do not
 measure accuracy or prove successful ToF execution. Keep original camera
-cache and vendor libraries untouched. Production integration is blocked until
-real GPU/CPU compute, namespace isolation and actual ToF workload correctness
-are demonstrated. No system remount, root, vendor changes or SELinux bypass.
+cache and vendor libraries untouched. The private test results do not establish production GPU/CPU compute, namespace
+isolation or actual ToF workload correctness. No system remount, root, vendor changes or SELinux bypass.

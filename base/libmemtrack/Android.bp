@@ -1,4 +1,5 @@
-
+// Retained Linaro memory-accounting modules. The selected Exynos9820
+// Panfrost AIDL service is defined in hardware/samsung/aidl/memtrack.
 cc_library {
     name: "ionps",
     proprietary: true,

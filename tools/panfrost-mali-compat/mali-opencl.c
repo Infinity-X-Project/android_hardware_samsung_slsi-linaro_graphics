@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* OpenCL-only ABI bridge for the ToF datapath blob. Not a Mali graphics driver. */
+/* OpenCL ABI adapter for the proprietary ToF camera datapath.
+ * The installed compatibility name is libGLES_mali.so, but this is not an EGL
+ * or GLES implementation. OpenCL calls are forwarded to the explicit loader.
+ */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -47,7 +50,10 @@ static bool preload_runtime(void)
     return true;
 }
 #else
-static bool preload_runtime(void) { return true; }
+static bool preload_runtime(void)
+{
+    return true;
+}
 #endif
 
 static void initialize(void)
@@ -56,12 +62,16 @@ static void initialize(void)
     char *expected = NULL;
     void *handle = NULL;
     initializing = true;
-    if (TOF_LOADER_PATH[0] != '/') goto done;
-    if (!preload_runtime()) goto done;
+    if (TOF_LOADER_PATH[0] != '/')
+        goto done;
+    if (!preload_runtime())
+        goto done;
     expected = realpath(TOF_LOADER_PATH, NULL);
-    if (!expected || !dladdr((void *)&initialize, &self)) goto done;
+    if (!expected || !dladdr((void *)&initialize, &self))
+        goto done;
     handle = dlopen(TOF_LOADER_PATH, RTLD_NOW | RTLD_LOCAL);
-    if (!handle) goto done;
+    if (!handle)
+        goto done;
     /* All entrypoints must be defined by the explicit loader, never this shim,
      * a transitive dependency, or a globally loaded proprietary provider. */
 #define TOF_SYMBOL(name) do { \

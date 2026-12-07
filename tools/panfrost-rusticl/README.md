@@ -1,7 +1,8 @@
 # Isolated Android Rusticl build and staging
 
-Batch 2 adds opt-in tooling only. Nothing is installed in Android's vendor
-partition, no GPU driver selection is changed, and Mesa/libdrm are untouched.
+These standalone build/staging tools do not install into the vendor partition
+or change driver selection. The existing production Rusticl runtime is packaged
+by the common vendor tree for the ToF bridge. Mesa/libdrm remain unmodified.
 The uploaded Mesa 27 development snapshot's Android.mk does not package Rusticl;
 its cross file uses /dev/null for llvm-config and can generate a dummy LLVM
 subproject. That is insufficient for runtime OpenCL source compilation. Do not
@@ -43,7 +44,7 @@ build errors; success is not assumed. The output must be outside Mesa.
 
 The Mesa target version script exports only three entry points. A normal OpenCL
 ICD loader (e.g. Khronos) is required to expose the ToF functions; direct dlopen
-of Rusticl with the Batch 1 probe is not sufficient. Build the loader separately
+of Rusticl with the [OpenCL provider probe](../panfrost-tof/) is not sufficient. Build the loader separately
 for the same Android ABI using its supported build instructions. No upstream
 source changes are authorized here. Example:
 
@@ -65,10 +66,8 @@ The ICD file is not installed globally. Keep the bundle outside tracked trees.
 
 ## Runtime gate
 
-Do not activate on a device until the Panfrost kernel driver is ready. A later
-batch must configure the loader's supported private ICD discovery mechanism,
-validate linker namespaces/SELinux and run the Batch 1 probe through the loader.
-Do not overwrite libGLES_mali.so, libOpenCL.so symlinks or camera blobs. No ROM
-packaging module is enabled yet. Production installation, the Mali SONAME
-adapter, binary-cache/source fallback and ToF depth accuracy remain separate
-work. No fake OpenCL function successes or security bypasses are permitted.
+For private test bundles, configure the loader's supported ICD discovery
+mechanism and validate linker namespaces and SELinux before testing.
+Do not overwrite libGLES_mali.so, libOpenCL.so symlinks or camera blobs. Production packaging and the SONAME adapter are provided by the common
+vendor tree; the private tool does not replace them. Real ToF depth accuracy
+and binary-cache/source fallback still require device validation. No fake OpenCL function successes or security bypasses are permitted.
