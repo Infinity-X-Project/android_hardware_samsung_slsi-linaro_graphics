@@ -18,6 +18,17 @@
 #include "ExynosHWCHelper.h"
 #include "ExynosHWCDebug.h"
 #include "DeconFbHeader.h"
+#include "ExynosDisplayFbInterface.h"
+
+#include <cutils/uevent.h>
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <fcntl.h>
+
+#include <sys/eventfd.h>
+#include <unistd.h>
+#include <vector>
 
 extern update_time_info updateTimeInfo;
 
@@ -43,76 +54,177 @@ struct dpp_restrictions_info_fb {
 
 #define EXYNOS_DISP_RESTRICTIONS_FB _IOW('F', 261, struct dpp_restrictions_info_fb)
 
+/* Retry only failed endpoints. A permanently absent external node must not
+ * create a tight poll loop or a permanent high-frequency wakeup source. */
+struct FbEventRetry {
+    using Clock = std::chrono::steady_clock;
+    using Seconds = std::chrono::seconds;
+    Clock::time_point next = Clock::time_point::min();
+    Seconds delay{1};
+
+    void failed(Clock::time_point now) {
+        next = now + delay;
+        delay = std::min(delay * 2, Seconds(30));
+    }
+    void opened() { delay = Seconds(1); }
+};
+
+static int open_fb_uevent_socket() {
+    // Own the socket, rather than permanently disabling the process-global
+    // legacy socket on error. libcutils authenticates kernel multicast.
+    const int fd = uevent_open_socket(64 * 1024, true);
+    if (fd < 0)
+        return -1;
+    const int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
+        fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* Read and acknowledge the event on the same open file description that
+ * was polled. A separate display query must not consume this notification. */
+static int read_fb_vsync_event(int fd, uint64_t &timestamp) {
+    char buf[256] = {};
+    ssize_t ret;
+    timestamp = 0;
+    do {
+        ret = pread(fd, buf, sizeof(buf) - 1, 0);
+    } while (ret < 0 && errno == EINTR);
+    if (ret <= 0)
+        return ret < 0 ? -errno : -EIO;
+    if (!strchr(buf, '\n') || buf[0] < '0' || buf[0] > '9')
+        return 0;
+    char *end = nullptr;
+    errno = 0;
+    const uint64_t value = strtoull(buf, &end, 10);
+    if (errno != ERANGE && end != buf && (*end == ' ' || *end == '\n'))
+        timestamp = value;
+    return 0;
+}
+
 void ExynosDeviceFbInterface::hwcEventHandlerThread() {
-    /** uevent init **/
-    char uevent_desc[4096] = {0};
+    char uevent_desc[4096] = {};
     setpriority(PRIO_PROCESS, 0, HAL_PRIORITY_URGENT_DISPLAY);
+    using Clock = FbEventRetry::Clock;
 
-    uevent_init();
+    std::vector<struct pollfd> fds = {{-1, POLLIN, 0}, {mStopFd, POLLIN, 0}};
+    std::vector<FbEventRetry> retry(2);
+    std::vector<ExynosDisplayHandler> handlers;
+    std::vector<std::string> paths;
+    bool ueventAttempted = false;
 
-    int32_t cnt_of_event = 1;  // uevent is default
-    for (size_t i = 0; i < DISPLAY_COUNT; i++) {
-        exynos_display_t display_t = AVAILABLE_DISPLAY_UNITS[i];
-        if (display_t.type != HWC_DISPLAY_VIRTUAL)
-            cnt_of_event++;
-    }
-
-    struct pollfd fds[cnt_of_event];
-    fds[0].fd = uevent_get_fd();
-    fds[0].events = POLLIN;
-
-    /** Set external display's uevent name **/
     char ueventname_ext[MAX_DEV_NAME + 1];
-    ueventname_ext[MAX_DEV_NAME] = '\0';
-    sprintf(ueventname_ext, DP_UEVENT_NAME, DP_LINK_NAME);
-    ALOGI("uevent name of ext: %s", ueventname_ext);
-    int32_t event_index = 0;
+    snprintf(ueventname_ext, sizeof(ueventname_ext), DP_UEVENT_NAME, DP_LINK_NAME);
 
-    for (auto it = mVsyncHandlers.begin(); it != mVsyncHandlers.end(); it++) {
-        if (it->second.mVsyncFd == -1)
+    for (const auto &entry : mVsyncHandlers) {
+        auto path = ExynosDisplayFbInterface::vsyncNodePath(entry.first);
+        if (path.empty() || !entry.second.handle)
             continue;
-        int err = lseek(it->second.mVsyncFd, 0, SEEK_SET);
-
-        char buf[4096];
-        err = read(it->second.mVsyncFd, buf, sizeof(buf));
-        if (err < 0)
-            ALOGE("error reading vsync timestamp: %s", strerror(errno));
-
-        fds[event_index + 1].fd = it->second.mVsyncFd;
-        fds[event_index + 1].events = POLLPRI;
-        event_index++;
+        handlers.push_back(entry.second);
+        paths.push_back(std::move(path));
+        fds.push_back({-1, POLLPRI, 0});
+        retry.emplace_back();
     }
 
-    /** Polling events **/
-    while (mEventHandlerRunning) {
-        int err = poll(fds, cnt_of_event, -1);
+    auto retire = [&](size_t i) {
+        if (fds[i].fd >= 0)
+            close(fds[i].fd);
+        fds[i].fd = -1;
+        retry[i].failed(Clock::now());
+    };
 
-        if (err > 0) {
-            if (fds[0].revents & POLLIN) {
-                uevent_next_event(uevent_desc, sizeof(uevent_desc) - 2);
-                bool dp_status = !strcmp(uevent_desc, ueventname_ext);
-                if (dp_status)
-                    mHotplugHandler->handleHotplug();
-            } else {
-                size_t index = 0;
-                for (auto it = mVsyncHandlers.begin(); it != mVsyncHandlers.end(); it++) {
-                    if (it->second.mVsyncFd == -1)
-                        continue;
-                    if (fds[index + 1].revents & POLLPRI) {
-                        for (auto it = mVsyncHandlers.begin(); it != mVsyncHandlers.end(); it++) {
-                            if (it->second.mVsyncFd == fds[index + 1].fd)
-                                it->second.handle->handleVsync(0);
-                        }
+    while (mEventHandlerRunning) {
+        auto now = Clock::now();
+        int timeout = mStopFd < 0 ? 1000 : -1;
+        for (size_t i = 0; i < fds.size() && mEventHandlerRunning; ++i) {
+            if (i == 1 || fds[i].fd >= 0)
+                continue;
+            if (retry[i].next <= now) {
+                int fd = i == 0 ? open_fb_uevent_socket() :
+                    open(paths[i - 2].c_str(), O_RDONLY | O_CLOEXEC);
+                if (fd >= 0 && i != 0) {
+                    uint64_t ignored;
+                    if (read_fb_vsync_event(fd, ignored) != 0) {
+                        close(fd);
+                        fd = -1;
                     }
-                    index++;
                 }
+                if (fd >= 0) {
+                    fds[i].fd = fd;
+                    retry[i].opened();
+                    // Reconcile a hotplug event lost while the socket was down.
+                    if (i == 0 && ueventAttempted && mHotplugHandler && mEventHandlerRunning)
+                        mHotplugHandler->handleHotplug();
+                } else {
+                    retry[i].failed(Clock::now());
+                }
+                if (i == 0)
+                    ueventAttempted = true;
             }
-        } else if (err == -1) {
+            if (fds[i].fd < 0) {
+                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    retry[i].next - Clock::now()).count();
+                const int wait = static_cast<int>(std::max<int64_t>(1, remaining));
+                timeout = timeout < 0 ? wait : std::min(timeout, wait);
+            }
+        }
+        if (!mEventHandlerRunning)
+            break;
+        int err = poll(fds.data(), fds.size(), timeout);
+        if (err < 0) {
             if (errno == EINTR)
-                break;
+                continue;
             ALOGE("error in event thread: %s", strerror(errno));
+            break;
+        }
+        if (!mEventHandlerRunning || (fds[1].revents & POLLIN))
+            break;
+        if (err == 0)
+            continue;
+
+        if (fds[0].revents & (POLLNVAL | POLLHUP)) {
+            retire(0);
+        } else if (fds[0].revents & (POLLIN | POLLERR)) {
+            const int len = uevent_kernel_multicast_recv(fds[0].fd, uevent_desc,
+                                                         sizeof(uevent_desc) - 2);
+            if (len > 0 && static_cast<size_t>(len) < sizeof(uevent_desc)) {
+                uevent_desc[len] = '\0';
+                if (!strcmp(uevent_desc, ueventname_ext) && mHotplugHandler) {
+                    mHotplugHandler->handleHotplug();
+                    // A newly connected output may have just recreated its node.
+                    for (size_t i = 2; i < fds.size(); ++i)
+                        if (fds[i].fd < 0)
+                            retry[i].next = Clock::now();
+                }
+            } else if (len < 0 && (errno == ENOBUFS || errno == EBADF ||
+                       errno == ENODEV || (fds[0].revents & POLLERR))) {
+                retire(0);
+            }
+        }
+
+        // POLLERR accompanies a normal sysfs POLLPRI notification. Retire
+        // only on hangup/invalid fd, a failed read, or a standalone error.
+        for (size_t i = 2; i < fds.size() && mEventHandlerRunning; ++i) {
+            const auto events = fds[i].revents;
+            if (events & (POLLNVAL | POLLHUP)) {
+                retire(i);
+            } else if (events & POLLPRI) {
+                uint64_t timestamp;
+                if (read_fb_vsync_event(fds[i].fd, timestamp) != 0)
+                    retire(i);
+                else if (timestamp)
+                    handlers[i - 2].handle->handleVsync(timestamp);
+            } else if (events & POLLERR) {
+                retire(i);
+            }
         }
     }
+    for (size_t i = 0; i < fds.size(); ++i)
+        if (i != 1 && fds[i].fd >= 0)
+            close(fds[i].fd);
 }
 
 ExynosDeviceFbInterface::ExynosDeviceFbInterface() {
@@ -120,8 +232,22 @@ ExynosDeviceFbInterface::ExynosDeviceFbInterface() {
 }
 
 ExynosDeviceFbInterface::~ExynosDeviceFbInterface() {
+    stopEventHandler();
+    if (mStopFd >= 0)
+        close(mStopFd);
+}
+
+void ExynosDeviceFbInterface::stopEventHandler() {
     mEventHandlerRunning = false;
-    mEventHandlerThread.join();
+    if (mStopFd >= 0) {
+        uint64_t value = 1;
+        ssize_t ret;
+        do {
+            ret = write(mStopFd, &value, sizeof(value));
+        } while (ret < 0 && errno == EINTR);
+    }
+    if (mEventHandlerThread.joinable())
+        mEventHandlerThread.join();
 }
 
 void ExynosDeviceFbInterface::init(void *deviceData, size_t &deviceDataSize) {
@@ -131,7 +257,8 @@ void ExynosDeviceFbInterface::init(void *deviceData, size_t &deviceDataSize) {
 
 int32_t ExynosDeviceFbInterface::getRestrictions(struct dpp_restrictions_info_v2 *&restrictions, uint32_t otfMPPSize) {
     struct dpp_restrictions_info_fb dpuInfo = {};
-    struct dpp_restrictions_info_v2 *dpuInfoV2 = &mDPUInfo.dpuInfo;
+    struct dpp_restrictions_info_v2 validated = {};
+    struct dpp_restrictions_info_v2 *dpuInfoV2 = &validated;
     int32_t ret = 0;
 
     if (otfMPPSize <= MAX_DPP_CNT) {
@@ -162,6 +289,18 @@ int32_t ExynosDeviceFbInterface::getRestrictions(struct dpp_restrictions_info_v2
         }
     }
 
+    if (dpuInfoV2->dpp_cnt < 0 || dpuInfoV2->dpp_cnt > MAX_DPP_CNT_V2) {
+        ALOGE("EXYNOS_DISP_RESTRICTIONS: invalid dpp_cnt %d", dpuInfoV2->dpp_cnt);
+        return -EINVAL;
+    }
+    for (int i = 0; i < dpuInfoV2->dpp_cnt; i++) {
+        const int count = dpuInfoV2->dpp_ch[i].restriction.format_cnt;
+        if (count < 0 || count > MAX_FMT_CNT) {
+            ALOGE("EXYNOS_DISP_RESTRICTIONS: invalid format_cnt %d", count);
+            return -EINVAL;
+        }
+    }
+
     /* Convert dpu format to hal format */
     for (int i = 0; i < dpuInfoV2->dpp_cnt; i++) {
         uint32_t halFormatNum = 0;
@@ -179,12 +318,18 @@ int32_t ExynosDeviceFbInterface::getRestrictions(struct dpp_restrictions_info_v2
         if (hwcCheckDebugMessages(eDebugAttrSetting))
             printDppRestriction(dpuInfoV2->dpp_ch[i]);
     }
-    restrictions = dpuInfoV2;
+    mDPUInfo.dpuInfo = validated;
+    restrictions = &mDPUInfo.dpuInfo;
     return ret;
 }
 
 void ExynosDeviceFbInterface::registerHotplugHandler(ExynosHotplugHandler *param) {
+    if (mEventHandlerThread.joinable() || !mEventHandlerRunning)
+        return;
     mHotplugHandler = param;
+    mStopFd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (mStopFd < 0)
+        ALOGE("Failed to create event stop descriptor: %s", strerror(errno));
     /** Event handler thread creation **/
     mEventHandlerThread = std::thread(&ExynosDeviceFbInterface::hwcEventHandlerThread, this);
 }

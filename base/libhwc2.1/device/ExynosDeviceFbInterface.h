@@ -31,6 +31,7 @@ class ExynosDeviceFbInterface : public ExynosDeviceInterface {
     virtual void setPrimaryDisplayFd(int32_t displayFd) { mDisplayFd = displayFd; };
     virtual void registerHotplugHandler(ExynosHotplugHandler *param);
     virtual void hwcEventHandlerThread();
+    void stopEventHandler();
     virtual void registerVsyncHandler(ExynosDisplayHandler handle, int32_t mDisplayId) override {
         if (mVsyncHandlers.find(mDisplayId) == mVsyncHandlers.end())
             mVsyncHandlers.insert(std::make_pair(mDisplayId, handle));
@@ -43,6 +44,7 @@ class ExynosDeviceFbInterface : public ExynosDeviceInterface {
          * Kernel event handling thread (e.g.) Vsync, hotplug, TUI enable events.
          */
     std::thread mEventHandlerThread;
+    int mStopFd = -1;
     /* framebuffer fd for main display */
     int mDisplayFd = -1;
     // map <DisplayID, {ExynosVsyncHandler, mVsyncFd}>

@@ -438,6 +438,8 @@ class ExynosDisplay : public ExynosVsyncHandler {
     int mLastPresentFence;
     /* Present fence for N-2 frame */
     int mN2PresentFence = -1;
+    int mRecoveryPresentFence = -1;
+    bool mPresentRecoveryPending = false;
 
     bool mUseDpu;
 
@@ -1162,6 +1164,8 @@ class ExynosDisplay : public ExynosVsyncHandler {
     int handleWindowUpdate();
 
     virtual void waitPreviousFrameDone(int fence);
+    int waitPreviousFrameChecked(int fence);
+    int waitPresentRecovery();
 
     /* For debugging */
     bool validateExynosCompositionLayer();
@@ -1171,7 +1175,7 @@ class ExynosDisplay : public ExynosVsyncHandler {
                             const exynos_dpu_data &newConfigsData);
 
     uint32_t getRestrictionIndex(const ExynosFormat &format);
-    void closeFences();
+    void closeFences(bool preservePresent = false);
     void closeFencesForSkipFrame(rendering_state renderingState);
 
     int32_t getLayerCompositionTypeForValidationType(uint32_t layerIndex);

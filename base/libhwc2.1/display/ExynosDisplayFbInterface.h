@@ -19,6 +19,8 @@
 
 #include "ExynosDisplayInterface.h"
 #include <sys/types.h>
+#include <mutex>
+#include <string>
 #include <hardware/hwcomposer2.h>
 #include <linux/videodev2.h>
 #include "videodev2_exynos_displayport.h"
@@ -127,7 +129,11 @@ class ExynosDisplayFbInterface : public ExynosDisplayInterface {
                                                  uint32_t *outDataSize, uint8_t *outData);
     int mDisplayFd = -1;
     virtual void setVsyncFd();
-    virtual int getVsyncFd() const { return mVsyncFd; }
+    virtual int getVsyncFd() const {
+        std::lock_guard<std::mutex> lock(mVsyncFdMutex);
+        return mVsyncFd;
+    }
+    static std::string vsyncNodePath(int32_t displayId);
     int32_t getVsyncAndFps(uint64_t *timestamp, uint32_t *fps);
     virtual bool readHotplugStatus() { return false; };
     virtual void updateUeventNodeName(String8 __unused node){};
@@ -156,6 +162,7 @@ class ExynosDisplayFbInterface : public ExynosDisplayInterface {
          */
     decon_win_config_data mFbConfigData;
     decon_edid_data mEdidData;
+    mutable std::mutex mVsyncFdMutex;
     int mVsyncFd = -1;
     ExynosFenceTracer &mFenceTracer = ExynosFenceTracer::getInstance();
     uint32_t mXres;

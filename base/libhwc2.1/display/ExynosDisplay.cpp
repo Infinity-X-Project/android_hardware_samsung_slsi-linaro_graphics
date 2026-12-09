@@ -330,6 +330,9 @@ ExynosDisplay::ExynosDisplay(DisplayIdentifier node)
 }
 
 ExynosDisplay::~ExynosDisplay() {
+    mRecoveryPresentFence = mFenceTracer.fence_close(mRecoveryPresentFence,
+            mDisplayInfo.displayIdentifier, FENCE_TYPE_PRESENT, FENCE_IP_DPP,
+            "display::~ExynosDisplay: recovery present fence");
 #ifdef USE_DQE_INTERFACE
     if (mDquCoefAddr)
         munmap(mDquCoefAddr, sizeof(struct dqeCoef));
@@ -1239,7 +1242,6 @@ int32_t ExynosDisplay::configureHandle(ExynosLayer &layer, int fence_fd,
         cfg.src.y = layer.mPreprocessedInfo.sourceCrop.top;
         cfg.src.w = WIDTH(layer.mPreprocessedInfo.sourceCrop) - (cfg.src.x - (uint32_t)layer.mPreprocessedInfo.sourceCrop.left);
         cfg.src.h = HEIGHT(layer.mPreprocessedInfo.sourceCrop) - (cfg.src.y - (uint32_t)layer.mPreprocessedInfo.sourceCrop.top);
-        cfg.acq_fence = mFenceTracer.checkFenceDebug(mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_DPP, fence_fd);
 
         cfg.dataspace = src_img.dataSpace;
         cfg.transform = src_img.transform;
@@ -1338,6 +1340,10 @@ int32_t ExynosDisplay::configureHandle(ExynosLayer &layer, int fence_fd,
 
     /* TODO vOTF settings here */
 
+    // Direct-layer ownership transfers only after every fallible check.
+    // The M2M branch has already detached its independently owned fence.
+    if (m2mMPP == NULL)
+        cfg.acq_fence = mFenceTracer.checkFenceDebug(mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_DPP, fence_fd);
     return ret;
 }
 
@@ -1349,6 +1355,10 @@ int32_t ExynosDisplay::configureOverlay(ExynosLayer *layer,
                                    hdrException)) != NO_ERROR)
             return ret;
 
+        if (layer->isDimLayer() && layer->mAcquireFence >= 0) {
+            layer->mAcquireFence = mFenceTracer.fence_close(layer->mAcquireFence,
+                    mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_LAYER);
+        }
         /* This will be closed by setReleaseFences() using config.acq_fence */
         layer->mAcquireFence = -1;
     }
@@ -1810,6 +1820,8 @@ int ExynosDisplay::setDisplayWinConfigData() {
 }
 
 bool ExynosDisplay::checkConfigChanged(const exynos_dpu_data &lastConfigsData, const exynos_dpu_data &newConfigsData) {
+    if (lastConfigsData.configs.size() != newConfigsData.configs.size())
+        return true;
     for (size_t i = 0; i < lastConfigsData.configs.size(); i++) {
         if ((lastConfigsData.configs[i].state != newConfigsData.configs[i].state) ||
             (lastConfigsData.configs[i].fd_idma[0] != newConfigsData.configs[i].fd_idma[0]) ||
@@ -1825,7 +1837,22 @@ bool ExynosDisplay::checkConfigChanged(const exynos_dpu_data &lastConfigsData, c
             (lastConfigsData.configs[i].src.h != newConfigsData.configs[i].src.h) ||
             (lastConfigsData.configs[i].format != newConfigsData.configs[i].format) ||
             (lastConfigsData.configs[i].blending != newConfigsData.configs[i].blending) ||
-            (lastConfigsData.configs[i].plane_alpha != newConfigsData.configs[i].plane_alpha))
+            (lastConfigsData.configs[i].plane_alpha != newConfigsData.configs[i].plane_alpha) ||
+            (lastConfigsData.configs[i].color != newConfigsData.configs[i].color) ||
+            (lastConfigsData.configs[i].buffer_id != newConfigsData.configs[i].buffer_id) ||
+            (lastConfigsData.configs[i].assignedMPP != newConfigsData.configs[i].assignedMPP) ||
+            (lastConfigsData.configs[i].transform != newConfigsData.configs[i].transform) ||
+            (lastConfigsData.configs[i].dataspace != newConfigsData.configs[i].dataspace) ||
+            (lastConfigsData.configs[i].protection != newConfigsData.configs[i].protection) ||
+            (lastConfigsData.configs[i].hdr_enable != newConfigsData.configs[i].hdr_enable) ||
+            (lastConfigsData.configs[i].min_luminance != newConfigsData.configs[i].min_luminance) ||
+            (lastConfigsData.configs[i].max_luminance != newConfigsData.configs[i].max_luminance) ||
+            (lastConfigsData.configs[i].compressionInfo.type != newConfigsData.configs[i].compressionInfo.type) ||
+            (lastConfigsData.configs[i].comp_src != newConfigsData.configs[i].comp_src) ||
+            (lastConfigsData.configs[i].src.f_w != newConfigsData.configs[i].src.f_w) ||
+            (lastConfigsData.configs[i].src.f_h != newConfigsData.configs[i].src.f_h) ||
+            (lastConfigsData.configs[i].dst.f_w != newConfigsData.configs[i].dst.f_w) ||
+            (lastConfigsData.configs[i].dst.f_h != newConfigsData.configs[i].dst.f_h))
             return true;
     }
 
@@ -1926,24 +1953,44 @@ int ExynosDisplay::deliverWinConfigData(DevicePresentInfo &presentInfo) {
          (mType == HWC_DISPLAY_PRIMARY)))
         canSkipConfig = false;
 
-    if (canSkipConfig && (checkConfigChanged(mDpuData, mLastDpuData) == false)) {
+    // A new acquire fence may represent new contents in the same buffer.
+    // Writeback is a new request even when scanout configuration is unchanged.
+    if (mDpuData.enable_readback || mDpuData.enable_standalone_writeback)
+        canSkipConfig = false;
+    for (const auto &config : mDpuData.configs) {
+        if (config.acq_fence >= 0) {
+            canSkipConfig = false;
+            break;
+        }
+    }
+#ifndef DISABLE_FENCE
+    if (mLastPresentFence < 0)
+        canSkipConfig = false;
+#endif
+    if (canSkipConfig && (checkConfigChanged(mLastDpuData, mDpuData) == false)) {
         DISPLAY_LOGD(eDebugWinConfig, "Winconfig : same");
 #ifndef DISABLE_FENCE
         if (mLastPresentFence >= 0) {
+            int presentFd = mFenceTracer.hwc_dup(mLastPresentFence, mDisplayInfo.displayIdentifier,
+                                                   FENCE_TYPE_PRESENT, FENCE_IP_DPP);
+            if (presentFd < 0)
+                return -EIO;
             mDpuData.present_fence =
                 mFenceTracer.checkFenceDebug(mDisplayInfo.displayIdentifier, FENCE_TYPE_PRESENT, FENCE_IP_DPP,
-                                             mFenceTracer.hwc_dup(mLastPresentFence, mDisplayInfo.displayIdentifier,
-                                                                  FENCE_TYPE_PRESENT, FENCE_IP_DPP));
+                                             presentFd);
         } else
             mDpuData.present_fence = -1;
 
         for (size_t i = 0; i < mDpuData.configs.size(); i++) {
             mFenceTracer.setFenceInfo(mDpuData.configs[i].acq_fence, mDisplayInfo.displayIdentifier,
                                       FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_DPP, FENCE_TO);
-            if (mDpuData.configs[i].state == mDpuData.configs[i].WIN_STATE_BUFFER)
+            if (mDpuData.configs[i].state == mDpuData.configs[i].WIN_STATE_BUFFER) {
                 mDpuData.configs[i].rel_fence =
                     mFenceTracer.hwc_dup(mLastPresentFence, mDisplayInfo.displayIdentifier,
                                          FENCE_TYPE_SRC_RELEASE, FENCE_IP_DPP);
+                if (mDpuData.configs[i].rel_fence < 0)
+                    return -EIO;
+            }
         }
 #endif
         ret = 0;
@@ -1966,7 +2013,8 @@ int ExynosDisplay::deliverWinConfigData(DevicePresentInfo &presentInfo) {
         waitFence = true;
 #endif
         if (waitFence) {
-            waitPreviousFrameDone(mLastPresentFence);
+            if ((ret = waitPreviousFrameChecked(mLastPresentFence)) != NO_ERROR)
+                return ret;
         } else {
             bool hasExternalDisplay = false;
             for (auto display : presentInfo.nonPrimaryDisplays) {
@@ -1977,7 +2025,8 @@ int ExynosDisplay::deliverWinConfigData(DevicePresentInfo &presentInfo) {
             }
             if ((presentInfo.vsyncMode == HIGHEST_MODE) ||
                 (hasExternalDisplay)) {
-                waitPreviousFrameDone(mN2PresentFence);
+                if ((ret = waitPreviousFrameChecked(mN2PresentFence)) != NO_ERROR)
+                    return ret;
             }
         }
 
@@ -1986,7 +2035,7 @@ int ExynosDisplay::deliverWinConfigData(DevicePresentInfo &presentInfo) {
                                       FENCE_TYPE_SRC_ACQUIRE, FENCE_IP_DPP, FENCE_TO);
         }
 
-        if ((ret = mDisplayInterface->deliverWinConfigData(mDpuData)) < 0) {
+        if ((ret = mDisplayInterface->deliverWinConfigData(mDpuData)) != NO_ERROR) {
             DISPLAY_LOGE("%s::interface's deliverWinConfigData() failed: %s, ret(%d)",
                          __func__, strerror(errno), ret);
             return ret;
@@ -2028,6 +2077,13 @@ int ExynosDisplay::deliverWinConfigData(DevicePresentInfo &presentInfo) {
 int ExynosDisplay::setReleaseFences() {
     int release_fd = -1;
     int ret = NO_ERROR;
+    // A valid input fence must not silently become a signalled (-1) fence
+    // when fcntl(F_DUPFD_CLOEXEC) fails. The caller owns error cleanup.
+    auto dupRelease = [&](int fd, hwc_fdebug_ip_type ip, int &out) {
+        out = mFenceTracer.hwc_dup(fd, mDisplayInfo.displayIdentifier,
+                                   FENCE_TYPE_SRC_RELEASE, ip);
+        return fd >= 0 && out < 0 ? -EIO : 0;
+    };
     auto validRange = [&](const ExynosCompositionInfo &info, bool allowEmpty) {
         if (!info.mHasCompositionLayer)
             return true;
@@ -2066,11 +2122,13 @@ int ExynosDisplay::setReleaseFences() {
             }
             if (!mUseDpu)
                 mLayers[i]->mReleaseFence = -1;
-            else
+            else {
+                if ((ret = dupRelease(config.rel_fence, FENCE_IP_DPP, release_fd)) != NO_ERROR)
+                    return ret;
                 mLayers[i]->mReleaseFence =
-                    mFenceTracer.checkFenceDebug(mDisplayInfo.displayIdentifier, FENCE_TYPE_SRC_RELEASE, FENCE_IP_DPP,
-                                                 mFenceTracer.hwc_dup(config.rel_fence, mDisplayInfo.displayIdentifier,
-                                                                      FENCE_TYPE_SRC_RELEASE, FENCE_IP_DPP));
+                    mFenceTracer.checkFenceDebug(mDisplayInfo.displayIdentifier,
+                                                 FENCE_TYPE_SRC_RELEASE, FENCE_IP_DPP, release_fd);
+            }
         }
         config.rel_fence = mFenceTracer.fence_close(config.rel_fence, mDisplayInfo.displayIdentifier,
                                                     FENCE_TYPE_SRC_RELEASE, FENCE_IP_FB,
@@ -2122,10 +2180,10 @@ int ExynosDisplay::setReleaseFences() {
                     return release_fd;
                 mLayers[i]->mReleaseFence = release_fd;
             } else {
+                if ((ret = dupRelease(config.rel_fence, FENCE_IP_LAYER, release_fd)) != NO_ERROR)
+                    return ret;
                 mLayers[i]->mReleaseFence = mFenceTracer.checkFenceDebug(mDisplayInfo.displayIdentifier,
-                                                                         FENCE_TYPE_SRC_RELEASE, FENCE_IP_DPP,
-                                                                         mFenceTracer.hwc_dup(config.rel_fence, mDisplayInfo.displayIdentifier,
-                                                                                              FENCE_TYPE_SRC_RELEASE, FENCE_IP_LAYER));
+                                                                         FENCE_TYPE_SRC_RELEASE, FENCE_IP_DPP, release_fd);
             }
 
             mLayers[i]->mM2mMPP->resetSrcReleaseFence();
@@ -2206,9 +2264,10 @@ int ExynosDisplay::setReleaseFences() {
                     return release_fd;
                 mLayers[i]->mReleaseFence = release_fd;
             } else {
-                mLayers[i]->mReleaseFence =
-                    mFenceTracer.hwc_dup(config ? config->rel_fence : -1, mDisplayInfo.displayIdentifier,
-                                         FENCE_TYPE_SRC_RELEASE, FENCE_IP_LAYER);
+                if ((ret = dupRelease(config ? config->rel_fence : -1,
+                                      FENCE_IP_LAYER, release_fd)) != NO_ERROR)
+                    return ret;
+                mLayers[i]->mReleaseFence = release_fd;
             }
         }
         mExynosCompositionInfo.mM2mMPP->resetSrcReleaseFence();
@@ -2782,12 +2841,15 @@ int32_t ExynosDisplay::forceSkipPresentDisplay(int32_t *outPresentFence) {
 int32_t ExynosDisplay::handlePresentError(String8 &errString,
                                           int32_t *outPresentFence) {
     printDebugInfos(errString);
+    // Request retirement before dropping the remaining submission fences.
+    // A failed clear is not evidence that scanout has retired.
+    if (clearDisplay() != NO_ERROR)
+        DISPLAY_LOGE("Display recovery clear failed; scanout retirement unconfirmed");
     // A returned present fence has already been detached from mDpuData.
     *outPresentFence = mFenceTracer.fence_close(*outPresentFence,
             mDisplayInfo.displayIdentifier, FENCE_TYPE_PRESENT, FENCE_IP_DPP);
-    closeFences();
-    clearDisplay();
-    mLastPresentFence = -1;
+    mPresentRecoveryPending = true;
+    closeFences(true);
 
     mLastDpuData.reset();
 
@@ -2817,6 +2879,9 @@ int32_t ExynosDisplay::presentDisplay(DevicePresentInfo &presentInfo,
     }
 
     Mutex::Autolock lock(mDisplayMutex);
+
+    if ((ret = waitPresentRecovery()) != NO_ERROR)
+        return ret;
 
     /*
      * buffer handle, dataspace were set by setClientTarget() after validateDisplay
@@ -2855,21 +2920,16 @@ int32_t ExynosDisplay::presentDisplay(DevicePresentInfo &presentInfo,
 
     if ((mLayers.size() == 0) &&
         (mType != HWC_DISPLAY_VIRTUAL)) {
-        if (presentInfo.isBootFinished)
-            clearDisplay();
         *outPresentFence = -1;
-        mLastPresentFence = mFenceTracer.fence_close(mLastPresentFence, mDisplayInfo.displayIdentifier,
-                                                     FENCE_TYPE_PRESENT, FENCE_IP_DPP,
-                                                     "display::presentDisplay: mLastPresentFence(layer.size==0)");
+        if (presentInfo.isBootFinished && (ret = clearDisplay()) != NO_ERROR)
+            return ret;
         return HWC2_ERROR_NONE;
     }
 
     if (!checkFrameValidation()) {
-        clearDisplay();
         *outPresentFence = -1;
-        mLastPresentFence = mFenceTracer.fence_close(mLastPresentFence, mDisplayInfo.displayIdentifier,
-                                                     FENCE_TYPE_PRESENT, FENCE_IP_DPP,
-                                                     "display::presentDisplay: mLastPresentFence in error case");
+        if ((ret = clearDisplay()) != NO_ERROR)
+            return ret;
         return HWC2_ERROR_NONE;
     }
 
@@ -2949,6 +3009,16 @@ int32_t ExynosDisplay::presentDisplay(DevicePresentInfo &presentInfo,
     if ((ret = setReleaseFences()) != NO_ERROR) {
         HWC_LOGE(mDisplayInfo.displayIdentifier, "%s:: setReleaseFences error",
                  __func__);
+        // Preserve the submitted frame fence before generic error cleanup.
+        if (mDpuData.present_fence >= 0) {
+            mRecoveryPresentFence = mDpuData.present_fence;
+            mDpuData.present_fence = -1;
+            mFenceTracer.changeFenceInfoState(mRecoveryPresentFence, mDisplayInfo.displayIdentifier,
+                                              FENCE_TYPE_PRESENT, FENCE_IP_DPP, FENCE_FROM, true);
+            mPresentRecoveryPending = true;
+        }
+        // The config was submitted even though fence distribution failed.
+        increaseMPPDstBufIndex();
         return ret;
     }
 
@@ -2972,20 +3042,29 @@ int32_t ExynosDisplay::presentDisplay(DevicePresentInfo &presentInfo,
     mN2PresentFence = mFenceTracer.fence_close(mN2PresentFence, mDisplayInfo.displayIdentifier,
                                                FENCE_TYPE_PRESENT, FENCE_IP_DPP,
                                                "display::presentDisplay: mN2PresentFence wait done");
-    mN2PresentFence = mFenceTracer.hwc_dup(mLastPresentFence, mDisplayInfo.displayIdentifier,
-                                           FENCE_TYPE_PRESENT, FENCE_IP_DPP);
-    mFenceTracer.changeFenceInfoState(mN2PresentFence, mDisplayInfo.displayIdentifier,
-                                      FENCE_TYPE_PRESENT, FENCE_IP_DPP, FENCE_DUP, true);
-
-    mLastPresentFence = mFenceTracer.fence_close(mLastPresentFence, mDisplayInfo.displayIdentifier,
-                                                 FENCE_TYPE_PRESENT, FENCE_IP_DPP,
-                                                 "display::presentDisplay: mLastPresentFence for update");
+    // Both slots are HWC-owned. Move the old fence, rather than duplicating
+    // and closing it, so descriptor exhaustion cannot erase this dependency.
+    mN2PresentFence = mLastPresentFence;
+    mLastPresentFence = -1;
     mLastPresentFence = mFenceTracer.hwc_dup((*outPresentFence), mDisplayInfo.displayIdentifier,
                                              FENCE_TYPE_PRESENT, FENCE_IP_DPP);
     mFenceTracer.changeFenceInfoState(mLastPresentFence, mDisplayInfo.displayIdentifier,
                                       FENCE_TYPE_PRESENT, FENCE_IP_DPP, FENCE_DUP, true);
 
     increaseMPPDstBufIndex();
+    // Submission has already happened: advance the MPP ring even when
+    // tracking fails. An already-signaled fence needs no retained copy.
+    if (*outPresentFence >= 0 && mLastPresentFence < 0 &&
+        sync_wait(*outPresentFence, 0) < 0) {
+        // The original descriptor is still ours on error. Reclaim the
+        // tracer ownership that was prepared for the framework transfer.
+        mRecoveryPresentFence = *outPresentFence;
+        *outPresentFence = -1;
+        mFenceTracer.setFenceInfo(mRecoveryPresentFence, mDisplayInfo.displayIdentifier,
+                                  FENCE_TYPE_PRESENT, FENCE_IP_DPP, FENCE_FROM, true);
+        mPresentRecoveryPending = true;
+        return -EIO;
+    }
 
     /* Check all of acquireFence are closed */
     for (size_t i = 0; i < mLayers.size(); i++) {
@@ -3830,10 +3909,15 @@ int ExynosDisplay::clearDisplay() {
 
     mLastDpuData.reset();
 
-    /* Update last present fence */
-    mLastPresentFence = mFenceTracer.fence_close(mLastPresentFence, mDisplayInfo.displayIdentifier,
-                                                 FENCE_TYPE_PRESENT, FENCE_IP_DPP,
-                                                 "display::clearDisplay: mLastPresentFence");
+    /* A successful clear ioctl is not a completed present fence. */
+    if (ret == NO_ERROR) {
+        if (mLastPresentFence >= 0 && sync_wait(mLastPresentFence, 0) == 0)
+            mLastPresentFence = mFenceTracer.fence_close(mLastPresentFence, mDisplayInfo.displayIdentifier,
+                                                         FENCE_TYPE_PRESENT, FENCE_IP_DPP,
+                                                         "display::clearDisplay: mLastPresentFence");
+    }
+    if (mLastPresentFence >= 0 || mN2PresentFence >= 0 || mRecoveryPresentFence >= 0)
+        mPresentRecoveryPending = true;
 
     return ret;
 }
@@ -3876,11 +3960,14 @@ int32_t ExynosDisplay::setPowerMode(int32_t /*hwc2_power_mode_t*/ mode,
 int32_t ExynosDisplay::setVsyncEnabled(
     int32_t /*hwc2_vsync_t*/ enabled) {
     Mutex::Autolock lock(mDisplayMutex);
-    if (enabled == HWC2_VSYNC_ENABLE) {
-        setVsyncEnabledInternal(enabled);
-    } else {
-        if (mVsyncCallback.getDesiredVsyncPeriod() == 0)
-            setVsyncEnabledInternal(HWC2_VSYNC_DISABLE);
+    if (enabled != HWC2_VSYNC_ENABLE && enabled != HWC2_VSYNC_DISABLE)
+        return HWC2_ERROR_BAD_PARAMETER;
+
+    // Keep callback state in sync with the hardware on failed ioctls.
+    if (enabled == HWC2_VSYNC_ENABLE || mVsyncCallback.getDesiredVsyncPeriod() == 0) {
+        const int32_t ret = setVsyncEnabledInternal(enabled);
+        if (ret != HWC2_ERROR_NONE)
+            return ret;
     }
     mVsyncCallback.enableVSync(HWC2_VSYNC_ENABLE == enabled);
     return NO_ERROR;
@@ -3890,7 +3977,7 @@ int32_t ExynosDisplay::setVsyncEnabledInternal(
     int32_t enabled) {
     __u32 val = 0;
 
-    if (enabled < 0 || enabled > HWC2_VSYNC_DISABLE)
+    if (enabled != HWC2_VSYNC_ENABLE && enabled != HWC2_VSYNC_DISABLE)
         return HWC2_ERROR_BAD_PARAMETER;
 
     if (enabled == HWC2_VSYNC_ENABLE) {
@@ -3900,9 +3987,9 @@ int32_t ExynosDisplay::setVsyncEnabledInternal(
         gettimeofday(&updateTimeInfo.lastDisableVsyncTime, NULL);
     }
 
-    if (mDisplayInterface->setVsyncEnabled(val) < 0) {
+    if (mDisplayInterface->setVsyncEnabled(val) != HWC2_ERROR_NONE) {
         HWC_LOGE(mDisplayInfo.displayIdentifier, "vsync ioctl failed errno : %d", errno);
-        return HWC_HAL_ERROR_INVAL;
+        return HWC2_ERROR_BAD_PARAMETER;
     }
 
     mVsyncState = (hwc2_vsync_t)enabled;
@@ -4029,10 +4116,14 @@ int32_t ExynosDisplay::startPostProcessing() {
 
     auto handle_err = [=, this, &errString]() -> int32_t {
         printDebugInfos(errString);
-        closeFences();
+        mPresentRecoveryPending = true;
+        closeFences(true);
         mDisplayInterface->setForcePanic();
         return -EINVAL;
     };
+
+    if ((ret = waitPresentRecovery()) != NO_ERROR)
+        return ret;
 
     if ((ret = doExynosComposition()) != NO_ERROR) {
         errString.appendFormat("exynosComposition fail (%d)\n", ret);
@@ -4890,6 +4981,13 @@ void ExynosDisplay::closeFencesForSkipFrame(rendering_state renderingState) {
         }
     }
 
+    if (mDpuData.standalone_writeback_info.rel_fence >= 0) {
+        mDpuData.standalone_writeback_info.rel_fence =
+            mFenceTracer.fence_close(mDpuData.standalone_writeback_info.rel_fence,
+                                     mDisplayInfo.displayIdentifier, FENCE_TYPE_DST_RELEASE, FENCE_IP_OUTBUF,
+                                     "display::closeFencesForSkipFrame: standalone writeback rel_fence");
+    }
+
     if (mDpuData.readback_info.rel_fence >= 0) {
         mDpuData.readback_info.rel_fence =
             mFenceTracer.fence_close(mDpuData.readback_info.rel_fence,
@@ -4955,7 +5053,7 @@ void ExynosDisplay::closeFencesForSkipFrame(rendering_state renderingState) {
                                                                         "display::closeFencesForSkipFrame: client comp acq_fence");
     }
 }
-void ExynosDisplay::closeFences() {
+void ExynosDisplay::closeFences(bool preservePresent) {
     for (size_t i = 0; i < mDpuData.configs.size(); i++) {
         if (mDpuData.configs[i].acq_fence != -1)
             mFenceTracer.fence_close(mDpuData.configs[i].acq_fence, mDisplayInfo.displayIdentifier,
@@ -5004,9 +5102,25 @@ void ExynosDisplay::closeFences() {
                                  "display::closeFences: dpu present_fence");
     mDpuData.present_fence = -1;
 
-    mLastPresentFence = mFenceTracer.fence_close(mLastPresentFence, mDisplayInfo.displayIdentifier,
-                                                 FENCE_TYPE_PRESENT, FENCE_IP_DPP,
-                                                 "display::closeFences: mLastPresentFence");
+    if (!preservePresent) {
+        mLastPresentFence = mFenceTracer.fence_close(mLastPresentFence, mDisplayInfo.displayIdentifier,
+                                                     FENCE_TYPE_PRESENT, FENCE_IP_DPP,
+                                                     "display::closeFences: mLastPresentFence");
+        mN2PresentFence = mFenceTracer.fence_close(mN2PresentFence, mDisplayInfo.displayIdentifier,
+                                                   FENCE_TYPE_PRESENT, FENCE_IP_DPP,
+                                                   "display::closeFences: mN2PresentFence");
+        mRecoveryPresentFence = mFenceTracer.fence_close(mRecoveryPresentFence, mDisplayInfo.displayIdentifier,
+                                                         FENCE_TYPE_PRESENT, FENCE_IP_DPP,
+                                                         "display::closeFences: mRecoveryPresentFence");
+        mPresentRecoveryPending = false;
+    }
+
+    if (mDpuData.standalone_writeback_info.rel_fence >= 0) {
+        mDpuData.standalone_writeback_info.rel_fence =
+            mFenceTracer.fence_close(mDpuData.standalone_writeback_info.rel_fence,
+                                     mDisplayInfo.displayIdentifier, FENCE_TYPE_DST_RELEASE, FENCE_IP_OUTBUF,
+                                     "display::closeFences: standalone writeback rel_fence");
+    }
 
     if (mDpuData.readback_info.rel_fence >= 0) {
         mDpuData.readback_info.rel_fence =
@@ -5571,28 +5685,50 @@ void ExynosDisplay::setDqeCoef(int fd) {
 
 constexpr int maxWaitTime = 20000; /* 20s */
 void ExynosDisplay::waitPreviousFrameDone(int fence) {
-    struct timeval tv_s, tv_e;
-    long timediff;
+    (void)waitPreviousFrameChecked(fence);
+}
 
-    /* wait for 5 vsync */
-    int32_t waitTime = mVsyncPeriod / 1000000 * 5;
-    gettimeofday(&tv_s, NULL);
-    if (mFenceTracer.fence_valid(fence)) {
-        ATRACE_CALL();
-        if (sync_wait(fence, waitTime) < 0) {
-            DISPLAY_LOGW("%s:: fence(%d) is not released during (%d ms)",
-                         __func__, fence, waitTime);
-            if (sync_wait(fence, maxWaitTime) < 0) {
-                DISPLAY_LOGE("%s:: fence sync wait error (%d)", __func__, fence);
-            } else {
-                gettimeofday(&tv_e, NULL);
-                tv_e.tv_usec += (tv_e.tv_sec - tv_s.tv_sec) * 1000000;
-                timediff = tv_e.tv_usec - tv_s.tv_usec;
-                DISPLAY_LOGE("%s:: winconfig is delayed over 5 vysnc (fence:%d)(time:%ld)",
-                             __func__, fence, timediff);
-            }
-        }
+int ExynosDisplay::waitPreviousFrameChecked(int fence) {
+    if (fence < 0)
+        return fence == -1 ? NO_ERROR : -EINVAL;
+    if (!mFenceTracer.fence_valid(fence))
+        return -EBADF;
+
+    /* Preserve the existing wait budget and avoid wall-clock accounting
+     * for normal already-completed frames. */
+    ATRACE_CALL();
+    const int32_t waitTime = mVsyncPeriod / 1000000 * 5;
+    if (sync_wait(fence, waitTime) == 0)
+        return NO_ERROR;
+
+    DISPLAY_LOGW("%s:: fence(%d) is not released during (%d ms)",
+                 __func__, fence, waitTime);
+    if (sync_wait(fence, maxWaitTime) < 0) {
+        const int err = errno;
+        DISPLAY_LOGE("%s:: fence sync wait error (%d), errno(%d)", __func__, fence, err);
+        return err ? -err : -EIO;
     }
+    return NO_ERROR;
+}
+
+int ExynosDisplay::waitPresentRecovery() {
+    if (!mPresentRecoveryPending)
+        return NO_ERROR;
+
+    // No new submission until every retained dependency has retired.
+    int ret = waitPreviousFrameChecked(mN2PresentFence);
+    if (ret == NO_ERROR)
+        ret = waitPreviousFrameChecked(mLastPresentFence);
+    if (ret == NO_ERROR)
+        ret = waitPreviousFrameChecked(mRecoveryPresentFence);
+    if (ret != NO_ERROR)
+        return ret;
+
+    mRecoveryPresentFence = mFenceTracer.fence_close(mRecoveryPresentFence,
+            mDisplayInfo.displayIdentifier, FENCE_TYPE_PRESENT, FENCE_IP_DPP,
+            "display::waitPresentRecovery: recovery fence retired");
+    mPresentRecoveryPending = false;
+    return NO_ERROR;
 }
 
 int32_t ExynosDisplay::getDisplayInfo(DisplayInfo &dispInfo) {
@@ -5645,8 +5781,10 @@ void ExynosDisplay::setSrcAcquireFences() {
 
 void ExynosDisplay::handleVsync(uint64_t timestamp) {
     Mutex::Autolock lock(mDisplayMutex);
+    if (timestamp == 0 && getDisplayVsyncTimestamp(&timestamp) != HWC2_ERROR_NONE)
+        return;
     if (timestamp == 0)
-        getDisplayVsyncTimestamp(&timestamp);
+        return;
 
     bool configApplied = true;
 
@@ -5675,7 +5813,7 @@ void ExynosDisplay::handleVsync(uint64_t timestamp) {
              * Disable vsync if vsync config change is done
              */
             if (!mVsyncCallback.getVSyncEnabled()) {
-                setVsyncEnabledInternal(false);
+                setVsyncEnabledInternal(HWC2_VSYNC_DISABLE);
                 mVsyncCallback.resetVsyncTimeStamp();
             }
         } else {

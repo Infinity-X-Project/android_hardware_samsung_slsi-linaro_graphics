@@ -434,6 +434,10 @@ void ExynosDevice::initDeviceInterface(uint32_t interfaceType) {
 }
 
 ExynosDevice::~ExynosDevice() {
+    // Stop framebuffer callbacks before destroying the display they reference.
+    if (mDeviceInterface && mDeviceInterface->mType == INTERFACE_TYPE_FB)
+        static_cast<ExynosDeviceFbInterface *>(mDeviceInterface.get())->stopEventHandler();
+
     ExynosDisplay *primary_display = getDisplay(getDisplayId(HWC_DISPLAY_PRIMARY, 0));
 
     delete primary_display;

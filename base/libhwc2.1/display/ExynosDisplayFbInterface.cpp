@@ -55,6 +55,9 @@ ExynosDisplayFbInterface::~ExynosDisplayFbInterface() {
     if (mDisplayFd >= 0)
         hwcFdClose(mDisplayFd);
     mDisplayFd = -1;
+    if (mVsyncFd >= 0)
+        hwcFdClose(mVsyncFd);
+    mVsyncFd = -1;
 }
 
 void ExynosDisplayFbInterface::init(const DisplayIdentifier &display,
@@ -153,7 +156,7 @@ int32_t ExynosDisplayFbInterface::getDisplayConfigs(uint32_t *outNumConfigs,
 }
 
 int32_t ExynosDisplayFbInterface::getDPUConfig(hwc2_config_t *config) {
-    int32_t _config;
+    int32_t _config = 0;
     int ret = ioctl(mDisplayFd, EXYNOS_GET_DISPLAY_CURRENT_MODE, &_config);
     HDEBUGLOGD(eDebugDisplayConfig, "%s, %d", __func__, _config);
 
@@ -270,29 +273,54 @@ int32_t ExynosDisplayFbInterface::getVsyncAndFps(uint64_t *timestamp, uint32_t *
     };
     char *_fps;
 
-    err = lseek(mVsyncFd, 0, SEEK_SET);
-    if (err < 0) {
-        ALOGE("Can't fine vsync node : %s", strerror(errno));
-        return -1;
+    // The event thread owns a separate poll descriptor. Serialize queries
+    // and reopen a failed query descriptor without touching the event fd.
+    std::lock_guard<std::mutex> lock(mVsyncFdMutex);
+    if (mVsyncFd < 0) {
+        const auto path = vsyncNodePath(mDisplayIdentifier.id);
+        if (path.empty())
+            return -1;
+        mVsyncFd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (mVsyncFd < 0)
+            return -1;
     }
-
-    err = read(mVsyncFd, _timestamp, sizeof(_timestamp) - 1);
-    if (err < 0) {
-        ALOGE("Can't read vsync node : %s", strerror(errno));
+    do {
+        err = pread(mVsyncFd, _timestamp, sizeof(_timestamp) - 1, 0);
+    } while (err < 0 && errno == EINTR);
+    if (err <= 0) {
+        ALOGE("Can't read vsync node : %s", err < 0 ? strerror(errno) : "empty read");
+        if (err < 0) {
+            hwcFdClose(mVsyncFd);
+            mVsyncFd = -1;
+        }
         return -1;
     }
 
     if (strchr(_timestamp, '\n') == NULL)
         return -1;
 
-    *timestamp = strtoull(_timestamp, NULL, 0);
+    char *end = nullptr;
+    if (_timestamp[0] < '0' || _timestamp[0] > '9')
+        return -1;
+    errno = 0;
+    uint64_t parsed = strtoull(_timestamp, &end, 10);
+    if (errno == ERANGE || end == _timestamp || parsed == 0 ||
+        (*end != ' ' && *end != '\n'))
+        return -1;
+    *timestamp = parsed;
 
-    _fps = strchr(_timestamp, ' ');
-
-    if ((_fps != NULL) && (strchr(_fps, '\n') != NULL))
-        *fps = atoi(_fps);
-    else
+    _fps = end;
+    if (*_fps == '\n')
         return HWC2_ERROR_UNSUPPORTED;
+    while (*_fps == ' ')
+        ++_fps;
+    if (*_fps < '0' || *_fps > '9')
+        return HWC2_ERROR_UNSUPPORTED;
+    errno = 0;
+    unsigned long parsedFps = strtoul(_fps, &end, 10);
+    if (errno == ERANGE || *end != '\n' || parsedFps == 0 || parsedFps > 1000000000UL)
+        return HWC2_ERROR_UNSUPPORTED;
+    *fps = static_cast<uint32_t>(parsedFps);
 
     return HWC2_ERROR_NONE;
 }
@@ -313,7 +341,7 @@ int32_t ExynosDisplayFbInterface::getDisplayVsyncTimestamp(uint64_t *outVsyncTim
     else
         *outVsyncTimestamp = timestamp;
 
-    HDEBUGLOGD(eDebugDisplayConfig, "%s, %llu", __func__, (unsigned long long)*outVsyncTimestamp);
+    HDEBUGLOGD(eDebugDisplayConfig, "%s, %llu", __func__, (unsigned long long)timestamp);
 
     return ret;
 }
@@ -327,6 +355,8 @@ int32_t ExynosDisplayFbInterface::getColorModes(
     uint32_t colorModeNum = 0;
     int32_t ret = 0;
     if ((ret = ioctl(mDisplayFd, EXYNOS_GET_COLOR_MODE_NUM, &colorModeNum)) < 0) {
+        if (outModes != nullptr && *outNumModes < 1)
+            return HWC2_ERROR_BAD_PARAMETER;
         *outNumModes = 1;
 
         ALOGI("%s:: is not supported", __func__);
@@ -387,6 +417,19 @@ int32_t ExynosDisplayFbInterface::updateHdrCapabilities(std::vector<int32_t> &ou
         return -1;
     }
 
+    struct decon_hdr_capabilities outData = {};
+
+    if (ioctl(mDisplayFd, S3CFB_GET_HDR_CAPABILITIES, &outData) < 0) {
+        ALOGE("updateHdrCapabilities: S3CFB_GET_HDR_CAPABILITIES ioctl Failed");
+        return -1;
+    }
+
+    if (outInfo.out_num < 0 || static_cast<size_t>(outInfo.out_num) >
+            sizeof(outData.out_types) / sizeof(outData.out_types[0])) {
+        ALOGE("updateHdrCapabilities: invalid HDR type count %d", outInfo.out_num);
+        return -EINVAL;
+    }
+
     // Save to member variables
     *outMaxLuminance = static_cast<float>(outInfo.max_luminance) / DISPLAY_LUMINANCE_UNIT;
     *outMaxAverageLuminance = static_cast<float>(outInfo.max_average_luminance) / DISPLAY_LUMINANCE_UNIT;
@@ -394,12 +437,6 @@ int32_t ExynosDisplayFbInterface::updateHdrCapabilities(std::vector<int32_t> &ou
     ALOGI("hdrTypeNum(%d), maxLuminance(%f), maxAverageLuminance(%f), minLuminance(%f)",
           outInfo.out_num, *outMaxLuminance, *outMaxAverageLuminance, *outMinLuminance);
 
-    struct decon_hdr_capabilities outData = {};
-
-    if (ioctl(mDisplayFd, S3CFB_GET_HDR_CAPABILITIES, &outData) < 0) {
-        ALOGE("updateHdrCapabilities: S3CFB_GET_HDR_CAPABILITIES ioctl Failed");
-        return -1;
-    }
     outTypes.clear();
     for (uint32_t i = 0; i < static_cast<uint32_t>(outInfo.out_num); i++) {
         // Save to member variables
@@ -603,23 +640,11 @@ int32_t ExynosDisplayFbInterface::clearDisplay() {
         return 0;
 
     struct decon_win_config_data win_data;
-    memset(&win_data, 0, sizeof(win_data));
-    win_data.present_fence = -1;
-    struct decon_win_config *config = win_data.config;
-    for (size_t i = 0; i < NUM_HW_WINDOWS; i++) {
-        config[i].acq_fence = -1;
-        config[i].rel_fence = -1;
-        setFdLut(&config[i] , -1);
-    }
-
-#ifdef USE_DQE_INTERFACE
-    win_data.fd_dqe = -1;
-#endif
-
-    uint32_t default_window = 0;
-    default_window = mDisplayInfo.baseWindowIndex;
+    clearFbWinConfigData(win_data);
 
 #if defined(HWC_CLEARDISPLAY_WITH_COLORMAP)
+    struct decon_win_config *config = win_data.config;
+    uint32_t default_window = mDisplayInfo.baseWindowIndex;
     for (size_t i = 0; i < NUM_HW_WINDOWS; i++) {
         if (i == default_window) {
             config[i].state = config[i].DECON_WIN_STATE_COLOR;
@@ -643,7 +668,7 @@ int32_t ExynosDisplayFbInterface::clearDisplay() {
         HWC_LOGE(mDisplayIdentifier, "ioctl S3CFB_WIN_CONFIG failed to clear screen: %s",
                  strerror(errno));
 
-    if (win_data.present_fence >= 0)
+    if (ret >= 0 && win_data.present_fence >= 0)
         mFenceTracer.fence_close(win_data.present_fence,
                                  mDisplayIdentifier, FENCE_TYPE_PRESENT, FENCE_IP_DPP,
                                  "FbInterface::clearDisplay: present_fence");
@@ -1110,22 +1135,27 @@ android_dataspace ExynosDisplayFbInterface::dataspaceFromConfig(const exynos_win
     return getRefinedDataspace(config.format.halFormat(), config.dataspace);
 }
 
-void ExynosDisplayFbInterface::setVsyncFd() {
+std::string ExynosDisplayFbInterface::vsyncNodePath(int32_t displayId) {
     for (size_t i = 0; i < DISPLAY_COUNT; i++) {
-        exynos_display_t display_t = AVAILABLE_DISPLAY_UNITS[i];
-        if (display_t.type == HWC_DISPLAY_VIRTUAL)
+        const auto &display = AVAILABLE_DISPLAY_UNITS[i];
+        if (display.type == HWC_DISPLAY_VIRTUAL || !display.vsync_node_name[0])
             continue;
-        if (getDisplayId(display_t.type, display_t.index) != mDisplayIdentifier.id)
-            continue;
-
-        char devname[MAX_DEV_NAME + 1];
-        devname[MAX_DEV_NAME] = '\0';
-        strncpy(devname, VSYNC_DEV_PREFIX, MAX_DEV_NAME);
-        strlcat(devname, display_t.vsync_node_name, MAX_DEV_NAME);
-        mVsyncFd = open(devname, O_RDONLY);
-        if (mVsyncFd < 0)
-            ALOGI("Failed to open vsync attribute at %s", devname);
+        if (getDisplayId(display.type, display.index) == displayId)
+            return std::string(VSYNC_DEV_PREFIX) + display.vsync_node_name;
     }
+    return {};
+}
+
+void ExynosDisplayFbInterface::setVsyncFd() {
+    std::lock_guard<std::mutex> lock(mVsyncFdMutex);
+    if (mVsyncFd >= 0)
+        return;
+    const auto path = vsyncNodePath(mDisplayIdentifier.id);
+    if (path.empty())
+        return;
+    mVsyncFd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (mVsyncFd < 0)
+        ALOGI("Failed to open vsync attribute at %s", path.c_str());
 }
 
 void ExynosDisplayFbInterface::alignDSCBlockSize(hwc_rect &merge_rect) {

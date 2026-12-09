@@ -238,22 +238,29 @@ int32_t ExynosExternalDisplayFbInterface::updateHdrCapabilities(std::vector<int3
         return -1;
     }
 
-    if (mIsHdrSink) {
-        *outMaxLuminance = 50 * pow(2.0, (double)outInfo.max_luminance / 32);
-        *outMaxAverageLuminance = 50 * pow(2.0, (double)outInfo.max_average_luminance / 32);
-        *outMinLuminance = (*outMaxLuminance) * static_cast<float>(outInfo.min_luminance * outInfo.min_luminance) / CONSTANT_FOR_DP_MIN_LUMINANCE;
-    } else {
-        *outMaxLuminance = static_cast<float>(outInfo.max_luminance) / DISPLAY_LUMINANCE_UNIT;
-        *outMaxAverageLuminance = static_cast<float>(outInfo.max_average_luminance) / DISPLAY_LUMINANCE_UNIT;
-        *outMinLuminance = static_cast<float>(outInfo.min_luminance) / DISPLAY_LUMINANCE_UNIT;
-    }
-
     struct decon_hdr_capabilities outData = {};
 
     if (ioctl(mDisplayFd, S3CFB_GET_HDR_CAPABILITIES, &outData) < 0) {
         ALOGE("updateHdrCapabilities: S3CFB_GET_HDR_CAPABILITIES ioctl Failed");
         return -1;
     }
+
+    if (outInfo.out_num < 0 || static_cast<size_t>(outInfo.out_num) >
+            sizeof(outData.out_types) / sizeof(outData.out_types[0])) {
+        ALOGE("updateHdrCapabilities: invalid HDR type count %d", outInfo.out_num);
+        return -EINVAL;
+    }
+
+    if (mIsHdrSink) {
+        *outMaxLuminance = 50 * pow(2.0, (double)outInfo.max_luminance / 32);
+        *outMaxAverageLuminance = 50 * pow(2.0, (double)outInfo.max_average_luminance / 32);
+        *outMinLuminance = (*outMaxLuminance) * (static_cast<float>(outInfo.min_luminance) * outInfo.min_luminance) / CONSTANT_FOR_DP_MIN_LUMINANCE;
+    } else {
+        *outMaxLuminance = static_cast<float>(outInfo.max_luminance) / DISPLAY_LUMINANCE_UNIT;
+        *outMaxAverageLuminance = static_cast<float>(outInfo.max_average_luminance) / DISPLAY_LUMINANCE_UNIT;
+        *outMinLuminance = static_cast<float>(outInfo.min_luminance) / DISPLAY_LUMINANCE_UNIT;
+    }
+
     outTypes.clear();
     for (uint32_t i = 0; i < static_cast<uint32_t>(outInfo.out_num); i++) {
         // Save to member variables
