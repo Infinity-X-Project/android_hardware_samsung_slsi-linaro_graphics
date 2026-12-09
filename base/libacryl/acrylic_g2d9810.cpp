@@ -47,7 +47,7 @@ enum {
     G2D_CSC_RANGE_COUNT,
 };
 
-static char csc_std_to_matrix_index[] = {
+static const signed char csc_std_to_matrix_index[] = {
     G2D_CSC_STD_709,                          // HAL_DATASPACE_STANDARD_UNSPECIFIED
     G2D_CSC_STD_709,                          // HAL_DATASPACE_STANDARD_BT709
     G2D_CSC_STD_601,                          // HAL_DATASPACE_STANDARD_BT601_625
@@ -56,10 +56,10 @@ static char csc_std_to_matrix_index[] = {
     G2D_CSC_STD_601,                          // HAL_DATASPACE_STANDARD_BT601_525_UNADJUSTED
     G2D_CSC_STD_2020,                         // HAL_DATASPACE_STANDARD_BT2020
     G2D_CSC_STD_2020,                         // HAL_DATASPACE_STANDARD_BT2020_CONSTANT_LUMINANCE
-    static_cast<char>(G2D_CSC_STD_UNDEFINED), // HAL_DATASPACE_STANDARD_BT470M
+    G2D_CSC_STD_UNDEFINED,                  // HAL_DATASPACE_STANDARD_BT470M
     G2D_CSC_STD_709,                          // HAL_DATASPACE_STANDARD_FILM
     G2D_CSC_STD_P3,                           // HAL_DATASPACE_STANDARD_DCI_P3
-    static_cast<char>(G2D_CSC_STD_UNDEFINED), // HAL_DATASPACE_STANDARD_ADOBE_RGB
+    G2D_CSC_STD_UNDEFINED,                  // HAL_DATASPACE_STANDARD_ADOBE_RGB
 };
 
 static uint16_t YCbCr2sRGBCoefficients[G2D_CSC_STD_COUNT * G2D_CSC_RANGE_COUNT][9] = {
@@ -186,7 +186,11 @@ private:
             return CSC_MATRIX_INVALID_INDEX;
         }
 
-        index = csc_std_to_matrix_index[colorspace] * G2D_CSC_RANGE_COUNT;
+        int standard = csc_std_to_matrix_index[colorspace];
+        if (standard < 0 || standard >= G2D_CSC_STD_COUNT)
+            return CSC_MATRIX_INVALID_INDEX;
+
+        index = standard * G2D_CSC_RANGE_COUNT;
         if ((dataspace & HAL_DATASPACE_RANGE_FULL) != 0)
             index++;
 
@@ -1012,14 +1016,17 @@ unsigned int AcrylicCompositorG2D9810::setHdrLibCommand(g2d_reg regs[])
 
 bool AcrylicCompositorG2D9810::executeG2D(int fence[], unsigned int num_fences, bool nonblocking)
 {
+    if (num_fences && !fence)
+        return false;
+
+    // No stale output descriptors on validation or submission failure.
+    for (unsigned int i = 0; i < num_fences; i++)
+        fence[i] = -1;
+
     if (!validateAllLayers())
         return false;
 
     unsigned int layercount = layerCount();
-
-    // Set invalid fence fd to the entries exceeds the number of source and destination images
-    for (unsigned int i = layercount; i < num_fences; i++)
-        fence[i] = -1;
 
     if (num_fences > layercount + 1)
         num_fences = layercount + 1;
@@ -1149,6 +1156,7 @@ bool AcrylicCompositorG2D9810::executeG2D(int fence[], unsigned int num_fences, 
     if (ioctlG2D() < 0) {
         ALOGERR("Failed to process a task");
         show_g2d_task(mTask);
+        mHdrWriter.putCommands();
         return false;
     }
 
